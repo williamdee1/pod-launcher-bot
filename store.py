@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS profiles (user_id INTEGER PRIMARY KEY, display TEXT, 
                                      site_name TEXT);
 """
 # columns added after the first release (ALTER TABLE for databases made before them)
-POD_COLUMNS = {"stage": "TEXT DEFAULT ''", "pairing": "TEXT", "round": "INTEGER DEFAULT 0", "slug": "TEXT"}
+ADDED = {"pods": {"stage": "TEXT DEFAULT ''", "pairing": "TEXT", "round": "INTEGER DEFAULT 0", "slug": "TEXT"},
+         "entrants": {"colours": "TEXT"}, "profiles": {"dms": "INTEGER DEFAULT 1"}}
 
 
 class Store:
@@ -31,10 +32,11 @@ class Store:
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
-        have = {r["name"] for r in self.db.execute("PRAGMA table_info(pods)")}
-        for col, kind in POD_COLUMNS.items():
-            if col not in have:
-                self.db.execute(f"ALTER TABLE pods ADD COLUMN {col} {kind}")
+        for table, cols in ADDED.items():
+            have = {r["name"] for r in self.db.execute(f"PRAGMA table_info({table})")}
+            for col, kind in cols.items():
+                if col not in have:
+                    self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
         self.db.commit()
 
     def _x(self, sql, *args):
@@ -132,6 +134,10 @@ class Store:
 
     def entrants(self, pod_id):
         return self._x("SELECT * FROM entrants WHERE pod_id = ? ORDER BY seat, rowid", pod_id).fetchall()
+
+    def set_colours(self, pod_id, user_id, colours):
+        return self._x("UPDATE entrants SET colours = ? WHERE pod_id = ? AND user_id = ?",
+                       colours, pod_id, user_id).rowcount
 
     def drop(self, pod_id, user_id):
         return self._x("UPDATE entrants SET dropped = 1 WHERE pod_id = ? AND user_id = ?", pod_id, user_id).rowcount

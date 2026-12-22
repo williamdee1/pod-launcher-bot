@@ -63,15 +63,15 @@ def colours(main, cards):
 
 
 def match_players(log, entrants, profiles):
-    """Draftmancer name -> Discord user: the name in /profile, else the display or site name, else the Arena name
-    without its #number (case and spaces ignored). Returns ({draftmancer name: user id}, [unmatched names])."""
+    """Draftmancer name -> Discord user: the name in /profile or the Arena ID (the lobby DM's link joins with it),
+    else the display or site name, else the Arena name without its #number (case and spaces ignored). Returns ({draftmancer name: user id}, [unmatched names])."""
     norm = lambda s: "".join((s or "").lower().split())
     keys = {}
     for uid in entrants:
         p = profiles.get(uid)
         if p is None:
             continue
-        for k, strength in ((p["draftmancer"], 0), (p["site_name"], 1), (p["display"], 1),
+        for k, strength in ((p["draftmancer"], 0), (p["arena"], 0), (p["site_name"], 1), (p["display"], 1),
                             ((p["arena"] or "").split("#")[0], 2)):
             if k and (norm(k) not in keys or keys[norm(k)][1] > strength):
                 keys[norm(k)] = (uid, strength)

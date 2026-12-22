@@ -11,10 +11,21 @@ from store import Store
 
 sent = []
 
+DMS = []
+
+
+class FakeUser:
+    def __init__(self, uid):
+        self.id = uid
+
+    async def send(self, content=None, embed=None, view=None, **_):
+        DMS.append((self.id, embed.title if embed else content, view))
+
 
 class Msg:
     def __init__(self, ch, content=None, embed=None, view=None):
         self.id, self.ch, self.content, self.embed, self.view = 1000 + len(sent), ch, content, embed, view
+        self.jump_url = f"https://discord.com/channels/1/{ch.id}/{self.id}"
 
     async def edit(self, embed=None, view=None, **_):
         self.embed, self.view = embed, view
@@ -23,7 +34,8 @@ class Msg:
 class Chan:
     def __init__(self, cid, name):
         self.id, self.name, self.msgs = cid, name, {}
-        self.guild = NS(roles=[], get_thread=lambda i: THREADS.get(i))
+        self.guild = NS(id=1, roles=[], get_thread=lambda i: THREADS.get(i))
+        self.jump_url = f"https://discord.com/channels/1/{cid}"
         self.mention = f"#{name}"
 
     async def send(self, content=None, embed=None, view=None, **_):
@@ -53,6 +65,9 @@ class Resp:
 
     async def edit_message(self, **kw):
         self.done, self.edited = True, kw
+
+    async def defer(self, **_):
+        self.done = True
 
     async def send_message(self, text, **_):
         self.done = True
@@ -88,6 +103,7 @@ async def main():
     ch = Chan(1, "pod-draft-coordination")
     chans = {1: ch}
     b.get_channel = lambda i: chans.get(i) or THREADS.get(i)
+    b.get_user = FakeUser
     b.store.set("channel_id", 1)
     b.icons = {"reality fracture": "<:set_fra:111>", "star trek": "<:set_trk:222>"}   # as if made already
     async def no_lookup(formats):
@@ -108,9 +124,11 @@ async def main():
     sc, pc = B.ScheduleCommands(b), B.PodCommands(b)
     await sc.add.callback(sc, interaction(1), name="Bonus Pod", start="21:00", format="Final Fantasy", days="weekdays")
     assert "on today's launcher too" in sent[-1][1] and len(msg.view.children) == 5
-    await sc.edit.callback(sc, interaction(1), name="early pod", start="19:30")
-    assert b.store.plan("Early Pod")["time"] == "19:30" and "Today's launcher is unchanged" in sent[-1][1]
+    await sc.edit.callback(sc, interaction(1), name="early pod", start="19:30", today=False)
+    assert b.store.plan("Early Pod")["time"] == "19:30" and "Today's pod is unchanged" in sent[-1][1]
     assert b.open_pod("Early Pod")["start_ts"] == planned_start(cfg, d, "19:00").timestamp()
+    await sc.edit.callback(sc, interaction(1), name="Late Pod", format="Final Fantasy")   # today's follows
+    assert b.open_pod("Late Pod")["fmt"] == "Final Fantasy" and "changed too" in sent[-1][1], sent[-3:]
     await sc.remove.callback(sc, interaction(1), name="Late Pod")
     assert b.store.plan("Late Pod") is None and b.open_pod("Late Pod") is not None
     await pc.edit.callback(pc, interaction(2), name="Bonus Pod", format="Reality Fracture")

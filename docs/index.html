@@ -125,7 +125,7 @@ async function route() {
     $("#app").innerHTML = `<h1>Pod Drafts</h1><p class="muted">No pods have been published yet.</p>`;
     return;
   }
-  if (h.startsWith("pod-")) { setNav(""); return podPage(h.slice(4)); }
+  if (h.startsWith("pod-")) { setNav(""); const [slug, who_] = h.slice(4).split("--"); return podPage(slug, who_); }
   if (h.startsWith("player-")) { setNav(""); return playerPage(h.slice(7)); }
   if (h === "leaderboard") { setNav("leaderboard"); return leaderboard(); }
   setNav("home"); home();
@@ -155,11 +155,11 @@ function home() {
 
 // ---- one pod ---------------------------------------------------------------------------------------------------
 let POD = null, view = {player: null, tab: "deck", pick: 0};
-async function podPage(slug) {
+async function podPage(slug, focus) {
   try { POD = await load(`data/pods/${slug}.json`); } catch (e) { $("#app").innerHTML = `<p>That pod isn't on the site.</p>`; return; }
   const P = POD.players, ids = Object.keys(P);
   const withLog = ids.filter(u => P[u].picks?.length || P[u].main?.length);
-  view = {player: withLog.find(u => !u.startsWith("dm:")) || withLog[0] || null, tab: "deck", pick: 0};
+  view = {player: (focus && withLog.includes(focus) ? focus : null) || withLog.find(u => !u.startsWith("dm:")) || withLog[0] || null, tab: "deck", pick: 0};
   const champ = POD.stage === "finished" && POD.standings[0] && !POD.teams ? POD.standings[0].player : null;
   const st = POD.standings;
   $("#app").innerHTML = `
@@ -183,6 +183,7 @@ async function podPage(slug) {
     <h2>Decks and drafts</h2>
     <div id="dd"></div>`;
   drawDecks();
+  if (focus && withLog.includes(focus)) $("#dd").scrollIntoView();
 }
 
 function cardEl(cid, extra = "") {

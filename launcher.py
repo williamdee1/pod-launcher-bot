@@ -4,6 +4,7 @@ import secrets
 import tomllib
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
@@ -34,6 +35,7 @@ class Config:
     guide_url: str = ""
     site_url: str = ""
     rounds: int = 3
+    dms: bool = True
     pods: list = field(default_factory=list)
 
     @property
@@ -102,8 +104,10 @@ def session_name(pod_name, start):
     return f"{slug}-{start:%b%d}-{secrets.token_hex(2)}".lower()
 
 
-def draftmancer_link(session):
-    return f"https://draftmancer.com/?session={session}"
+def draftmancer_link(session, user_name=None):
+    """The pod's Draftmancer session; with a name, Draftmancer joins under it (its userName link parameter)."""
+    link = f"https://draftmancer.com/?session={quote(session)}"
+    return link + f"&userName={quote(user_name)}" if user_name else link
 
 
 def status(cfg, pod, n, now_ts):

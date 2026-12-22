@@ -55,15 +55,16 @@ def pod_detail(store, pod, profiles, cfg_rounds):
             key = str(found[pl["draftmancer"]]) if pl["draftmancer"] in found else "dm:" + pl["draftmancer"]
             by_user[key] = pl
     out_players = {}
+    chosen = {str(e["user_id"]): e["colours"] for e in ents if e["colours"]}
     for uid in players:
-        pl = by_user.get(str(uid))
         out_players[str(uid)] = {"name": person(profiles, uid), "dropped": any(e["user_id"] == uid and e["dropped"]
-                                                                               for e in ents)}
+                                                                               for e in ents),
+                                 "colours": chosen.get(str(uid), "")}
     for key, pl in by_user.items():
         o = out_players.setdefault(key, {"name": pl["draftmancer"], "dropped": False})
         o.update({"draftmancer": pl["draftmancer"], "seat": pl["seat"], "picks": pl["picks"], "pool": pl["pool"],
                   "main": pl["main"], "side": pl["side"], "lands": pl["lands"],
-                  "colours": draftlog.colours(pl["main"] or pl["pool"], log["cards"])})
+                  "colours": chosen.get(key) or draftlog.colours(pl["main"] or pl["pool"], log["cards"])})
     teams = None
     if pod["pairing"] == "team":
         a = [str(e["user_id"]) for e in ents if e["team"] == 0]
@@ -80,6 +81,17 @@ def pod_detail(store, pod, profiles, cfg_rounds):
                        for r in sorted({m["round"] for m in ms})],
             "standings": [{**{k: v for k, v in x.items() if k != "player"}, "player": str(x["player"])} for x in rows],
             "cards": log["cards"] if log else {}, "unmatched": missing}
+
+
+def ensure_slug(store, pod, set_code=lambda fmt: ""):
+    """The pod's address on the site (made the first time it's needed)."""
+    pod = store.pod(pod["id"])                     # the caller's row may predate the slug
+    if pod["slug"]:
+        return pod["slug"]
+    taken = {p["slug"] for p in store.all_pods() if p["slug"]}
+    slug = pod_slug(pod, set_code(pod["fmt"]), taken)
+    store.update_pod(pod["id"], slug=slug)
+    return slug
 
 
 def ran(store, pod, thread_at):
@@ -102,9 +114,7 @@ def site_data(store, cfg, set_code=lambda fmt: "", only=None, cache=None):
         if not ran(store, pod, cfg.thread_at):
             continue
         if not pod["slug"]:
-            slug = pod_slug(pod, set_code(pod["fmt"]), taken)
-            taken.add(slug)
-            store.update_pod(pod["id"], slug=slug)
+            ensure_slug(store, pod, set_code)
             pod = store.pod(pod["id"])
         build = only is None or pod["id"] in only or pod["id"] not in cache
         if build:

@@ -17,12 +17,23 @@ from launcher import Config
 from store import Store
 
 sent = []
+
+DMS = []
+
+
+class FakeUser:
+    def __init__(self, uid):
+        self.id = uid
+
+    async def send(self, content=None, embed=None, view=None, **_):
+        DMS.append((self.id, embed.title if embed else content, view))
 BOT = []
 
 
 class Msg:
     def __init__(self, ch, content=None, embed=None, view=None):
         self.id, self.content, self.embed, self.view = 7000 + len(sent), content, embed, view
+        self.jump_url = f"https://discord.com/channels/1/{ch.id}/{self.id}"
 
     async def edit(self, content=None, embed=None, view=None, **_):
         self.embed, self.view = embed or self.embed, view if view is not None else self.view
@@ -31,6 +42,7 @@ class Msg:
 class Chan:
     def __init__(self, cid, name):
         self.id, self.name, self.msgs, self.mention = cid, name, {}, f"#{name}"
+        self.guild, self.jump_url = NS(id=1), f"https://discord.com/channels/1/{cid}"
 
     async def send(self, content=None, embed=None, view=None, **_):
         m = Msg(self, content, embed, view)
@@ -165,9 +177,20 @@ async def main():
     ch = Chan(1, "coordination")
     b.threads = {}
     b.get_channel = lambda i: ch if i == 1 else b.threads.get(i)
+    b.get_user = FakeUser
     b.store.set("channel_id", 1)
 
     pid, uids = await run_event(b, rng, cards, 8, "swiss", 1797966000, "Early Pod")
+    rounds_dm = [d for d in DMS if d[0] in uids and "Round" in d[1] and "of 3" in d[1]]
+    results_dm = [d for d in DMS if d[0] in uids and "reported" in d[1]]
+    assert len(rounds_dm) == 24 and len(results_dm) == 24, (len(rounds_dm), len(results_dm))
+    col = next(v for u, t, v in DMS if u == uids[2] and v and any(isinstance(c, B.ColourSelect) for c in v.children))
+    sel = next(c for c in col.children if isinstance(c, B.ColourSelect))
+    sel.item._values = ["WUB"] if hasattr(sel.item, "_values") else None
+    sel.item._selected_values = ["WUB"]
+    i = inter(uids[2])
+    await sel.callback(i)
+    assert b.store.entrants(pid)[[e["user_id"] for e in b.store.entrants(pid)].index(uids[2])]["colours"] == "WUB"
     rows = tournament.standings(uids, [dict(m) for m in b.store.matches(pid)])
     assert rows[0]["mw"] == 3 or rows[0]["points"] >= rows[1]["points"]
     assert any(t == "coordination" and c and "won **Early Pod**" in c for t, c, _ in sent)
@@ -196,6 +219,7 @@ async def main():
     assert len(idx["past"]) == 3 and all(p["slug"] for p in idx["past"])
     pod = json.loads(files[f"data/pods/{idx['past'][-1]['slug']}.json"])
     assert len(pod["players"]) == 8 and all(len(p["picks"]) == 42 for p in pod["players"].values())
+    assert pod["players"][str(uids[2])]["colours"] == "WUB"          # the player's own pick beats the log's guess
     assert all("arena" not in json.dumps(v) for v in idx["people"].values())
     print("site files:", sorted(files)[:4], "...", len(files))
     if out:

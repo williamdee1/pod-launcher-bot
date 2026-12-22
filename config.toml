@@ -10,6 +10,7 @@ queue_role = "Pod Draft Queue"   # mentioned by each daily post; the Notificatio
 guide_url = "https://williamdee1.github.io/pod-launcher-bot/guide.html"   # the Guide button (docs/guide.html)
 site_url = "https://williamdee1.github.io/pod-launcher-bot/"             # the pods site (docs/index.html)
 rounds = 3               # Swiss rounds per pod (team drafts play each opponent on the other team once)
+dms = true               # DM players their lobby link, pairings and results (each can opt out with /profile dms:False)
 organiser_role = ""      # who can change the schedule and other people's pods: "" = everyone, or a role name
                          # like "Pod Organiser" (server admins always can)
 

@@ -134,7 +134,7 @@ footer { margin-top: 56px; color: var(--muted); font-size: 13px; border-top: 1px
   <h2>Drafting</h2>
   <div class="cols">
     <ul class="ticks">
-      <li>Ten minutes before the start, the bot posts the <b>Draftmancer link</b> in the pod's thread. Open it and you're at the table.</li>
+      <li>Ten minutes before the start, the bot posts the <b>Draftmancer link</b> in the pod's thread and <b>DMs you your own link</b>, which joins Draftmancer under your Arena ID (or the name in <code>/profile</code>). Open it and you're at the table.</li>
       <li>Set your name in Draftmancer (top of the page) to your Discord or Arena name, so the bot knows who's who in the draft log. Using another name? Tell the bot once with <code>/profile draftmancer:</code>.</li>
       <li>The <b>first person in is the host</b>: in the session settings, pick the set (or cube) from the launcher, check everyone is in, then start. Draftmancer runs a ready check first.</li>
       <li>After the last pick, build your deck in Draftmancer (so it's saved in the log), add basic lands, then press <b>Export</b> and choose the Arena format to copy the list.</li>
@@ -155,7 +155,8 @@ footer { margin-top: 56px; color: var(--muted); font-size: 13px; border-top: 1px
       <li><b>Three rounds of Swiss</b>: round 1 pairs you across the table, later rounds pair players on the same record, with no rematches. With an odd number, one player a round gets a bye (a win).</li>
       <li><b>6 players</b> can choose a <b>team draft</b> instead: three against three, everyone plays each player on the other team once. Teams don't talk during the draft.</li>
       <li>Find your opponent on Arena: add them as a friend with their Arena ID (the pairings show it once they've set it with <code>/profile</code>), then <b>Challenge</b> them and choose a <b>Limited Tournament Match</b> (best of three).</li>
-      <li>After your match, press its button under the pairings and pick the score. Either player can report it, and can change it until the next round starts.</li>
+      <li>Each round the bot also <b>DMs you your opponent</b> and their Arena ID, with a button to report the result, and after the match it DMs you the score and a link to your opponent's deck. In round 1 the DM also asks your deck's colours for the site. Turn DMs off with <code>/profile dms:False</code>.</li>
+      <li>After your match, press its button (in the DM or under the pairings) and pick the score. Either player can report it, and can change it until the next round starts.</li>
       <li>The next round is paired as soon as every match is in. After round 3 the bot posts the final standings.</li>
       <li>Can't play on? Type <code>/pod drop</code> in the thread, and you won't be paired again.</li>
     </ul>
@@ -177,12 +178,12 @@ footer { margin-top: 56px; color: var(--muted); font-size: 13px; border-top: 1px
 
 <section id="organisers">
   <h2>Organisers</h2>
-  <p style="color:var(--muted);margin-top:0">These are the bot's slash commands. Type <code>/</code> in Discord to see them; names and formats autocomplete as you type.</p>
+  <p style="color:var(--muted);margin-top:0"><code>/pod help</code> sums all this up in Discord. These are the bot's slash commands. Type <code>/</code> in Discord to see them; names and formats autocomplete as you type.</p>
   <div class="cols">
     <div class="cmds">
       <h3>Today's launcher</h3>
       <div class="cmd"><code>/pod add</code> name start format<p>Add an extra pod for today, e.g. <code>/pod add Bonus Pod 22:00 Final Fantasy</code>. You're signed up straight away.</p></div>
-      <div class="cmd"><code>/pod edit</code> name<p>Move a pod's start, or change its format or name. Everyone signed up gets pinged.</p></div>
+      <div class="cmd"><code>/pod edit</code> name<p>Change any pod that's already posted, including extra ones: its start, format, name or emoji. Everyone signed up gets pinged.</p></div>
       <div class="cmd"><code>/pod cancel</code> name<p>Call a pod off. Its thread is told.</p></div>
       <h3>During a pod</h3>
       <div class="cmd"><code>/pod start</code> · <code>/pod drop</code> [player]<p>Pair round 1, or drop out. Organisers can drop someone else, and can correct any result with the match buttons, even after the pod.</p></div>
@@ -193,7 +194,7 @@ footer { margin-top: 56px; color: var(--muted); font-size: 13px; border-top: 1px
       <h3>The daily schedule</h3>
       <div class="cmd"><code>/schedule list</code><p>The pods posted every day, with times in your time zone.</p></div>
       <div class="cmd"><code>/schedule add</code> name start format [days]<p>A new daily pod, e.g. <code>/schedule add Late Pod 21:30 Star Trek weekdays</code>. Days: daily, weekdays, weekends, or a list like mon,wed,fri.</p></div>
-      <div class="cmd"><code>/schedule edit</code> · <code>/schedule remove</code><p>Change or stop a daily pod, from the next launcher on.</p></div>
+      <div class="cmd"><code>/schedule edit</code> · <code>/schedule remove</code><p>Change or stop a daily pod. Edits also change today's posted pod (its players are told) unless you set <code>today:False</code>; removing affects the next launcher on.</p></div>
     </div>
   </div>
   <p style="color:var(--muted)">Times you type are in UK time. A format named after a Magic set (or its code, like <code>FIN</code>) gets that set's symbol on its button. Server admins also have <code>/pod here</code> (choose the launcher channel) and <code>/pod post</code> (post today's launcher now).</p>

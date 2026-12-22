@@ -87,7 +87,7 @@ class PodBot(discord.Client):
         return self.set_codes.get(fmt.strip().lower(), "")
 
     async def setup_hook(self):
-        self.add_dynamic_items(PodButton, LeaveButton, NotifyButton, StartButton, ReportButton)
+        self.add_dynamic_items(PodButton, LeaveButton, NotifyButton, StartButton, ReportButton, ColourSelect)
         self.tick.start()
         self.publisher.start()
 
@@ -103,7 +103,35 @@ class PodBot(discord.Client):
         """Organisers proper: Manage Server, or the organiser role when one is set (results and other people's
         events need this even when organiser_role is empty and everyone can edit the schedule)."""
         role = self.cfg.organiser_role
-        return member.guild_permissions.manage_guild or bool(role and any(r.name == role for r in member.roles))
+        perms = getattr(member, "guild_permissions", None)      # None in DMs: nobody is an organiser there
+        return bool(perms and perms.manage_guild) or bool(
+            role and any(r.name == role for r in getattr(member, "roles", [])))
+
+    async def dm(self, uid, **kw):
+        """A direct message, unless DMs are off (config `dms`, or the person's /profile dms:False)."""
+        if not self.cfg.dms:
+            return None
+        p = self.store.profile(uid)
+        if p is not None and p["dms"] == 0:
+            return None
+        try:
+            user = self.get_user(uid) or await self.fetch_user(uid)
+            return await user.send(**kw)
+        except discord.HTTPException:                           # DMs closed, or Discord hiccup: never fatal
+            log.info("couldn't DM %s", uid)
+            return None
+
+    def join_name(self, uid):
+        """The name someone joins Draftmancer with: their /profile Draftmancer name, else Arena ID, else display."""
+        p = self.store.profile(uid)
+        return (p and (p["draftmancer"] or p["arena"] or p["display"])) or ""
+
+    def site_pod_link(self, pod, player=None):
+        url = self.cfg.site_url.rstrip("/")
+        if not url:
+            return ""
+        slug = publish.ensure_slug(self.store, pod, self.set_code)
+        return f"{url}/#pod-{slug}" + (f"--{player}" if player else "")
 
     def mark(self, pod_id=None):
         """Something changed: republish the index (and this pod's page) on the next publish."""
@@ -147,6 +175,31 @@ class PodBot(discord.Client):
         pods = [p for l in self.store.open_launchers() for p in self.store.pods(l["id"])
                 if not p["closed"] and p["name"].lower() == name.strip().lower()]
         return pods[0] if pods else None
+
+    async def change_pod(self, pod, actor, when=None, fmt=None, name=None, emoji=None):
+        """Change a posted pod (start, format, name, emoji) and tell everyone signed up, in its thread if it has one."""
+        fields, said = {}, []
+        if when is not None:
+            fields.update(start_ts=int(when.timestamp()), lobby_sent=0)
+            said.append(f"now starts <t:{int(when.timestamp())}:F>")
+        if fmt:
+            fields["fmt"] = fmt[:60]
+            said.append(f"is now **{fmt}**")
+        if name:
+            fields["name"] = name[:60]
+            said.append(f"is now called **{name}**")
+        if emoji:
+            fields["emoji"] = emoji[:8]
+        if not fields:
+            return
+        self.store.update_pod(pod["id"], **fields)
+        self.mark(pod["id"])
+        await self.refresh(pod["launcher_id"])
+        where = (self.get_channel(pod["thread_id"]) if pod["thread_id"] else None) or self.channel()
+        if said and where is not None:
+            await where.send(f"✏️ {actor.mention}: **{pod['name']}** " + " and ".join(said) + ". "
+                             + " ".join(f"<@{u}>" for u in self.store.players(pod["id"]) if u != actor.id),
+                             allowed_mentions=discord.AllowedMentions(users=True))
 
     # ---- the launcher message --------------------------------------------------------------------------------
     def channel(self):
@@ -311,6 +364,15 @@ class PodBot(discord.Client):
                           f"Download) and attach it here with `/pod log`, so it goes on the site.\n"
                           + " ".join(f"<@{u}>" for u in players),
                           view=view, allowed_mentions=discord.AllowedMentions(users=True))
+        for u in players:                       # each player's own link joins Draftmancer under their name
+            nm = self.join_name(u)
+            e = discord.Embed(title="🔔 Pod draft lobby open", colour=discord.Colour.green(), description=(
+                f"✅ You signed up for **{pod['name']}** ({pod['fmt']}), starting <t:{pod['start_ts']}:R>.\n\n"
+                f"➡️ **[Open this Draftmancer link]({draftmancer_link(pod['session'], nm)})** to join the draft"
+                + (f" as **{nm}**" if nm else "") + f"\n\nThe pod's thread: {thread.jump_url}"))
+            e.set_footer(text="Set your Arena ID with /profile so opponents can find you. "
+                              "Turn these DMs off with /profile dms:False.")
+            await self.dm(u, embed=e)
 
     # ---- the event: pairings and results ------------------------------------------------------------------------
     async def thread_of(self, pod):
@@ -380,13 +442,36 @@ class PodBot(discord.Client):
         self.store.update_pod(pod["id"], round=r)
         pod = self.store.pod(pod["id"])
         th = await self.thread_of(pod)
+        ms = self.store.matches(pod["id"], r)
+        jump = ""
         if th is not None:
-            ms = self.store.matches(pod["id"], r)
             msg = await th.send(" ".join(f"<@{u}>" for m in ms for u in (m["a"], m["b"]) if u),
                                 embed=self.round_embed(pod, r), view=self.round_view(pod, r),
                                 allowed_mentions=discord.AllowedMentions(users=True))
             self.store.set_round_message(pod["id"], r, msg.id)
+            jump = msg.jump_url
         self.mark(pod["id"])
+        total = self.total_rounds(pod)
+        for m in ms:                            # each player's pairing by DM, with the report button
+            for me, opp in ((m["a"], m["b"]), (m["b"], m["a"])):
+                if me is None:
+                    continue
+                v = discord.ui.View(timeout=None)
+                if opp is None:
+                    text = "🛌 You have a bye this round. It counts as a 2–0 win."
+                else:
+                    text = (f"⚔️ **Opponent: {self.name(opp)}**\n" + (f"`{self.store.profile(opp)['arena']}`"
+                            if self.arena(opp) else "No Arena ID set yet: ask them in the thread") +
+                            "\n\nChallenge them on Arena (Limited Tournament Match, best of three), then report "
+                            "the result with the button below.")
+                    v.add_item(ReportButton(m["id"], "Report result"))
+                if jump:
+                    text += f"\n[View pairings]({jump})"
+                if r == 1:
+                    v.add_item(ColourSelect(pod["id"]))
+                    text += "\n\nWhat colours is your deck? Pick them below for the site."
+                await self.dm(me, embed=discord.Embed(title=f"{pod['name']} · Round {r} of {total}",
+                                                      description=text, colour=discord.Colour.blurple()), view=v)
 
     def arena(self, uid):
         p = self.store.profile(uid)
@@ -428,18 +513,34 @@ class PodBot(discord.Client):
             if pod["stage"] == "playing" and m["round"] < pod["round"] and not self.is_organiser(interaction.user):
                 return await interaction.response.edit_message(
                     content="That round is over; ask an organiser to correct it.", view=None)
+            again = m["a_wins"] is not None
             self.store.report(match_id, aw, bw, interaction.user.id)
             m = self.store.match(match_id)
             await interaction.response.edit_message(content=f"Saved: {self.match_label(m)}.", view=None)
             th = await self.thread_of(pod)
+            jump = ""
             if th is not None:
                 mid = self.store.round_message(pod["id"], m["round"])
                 if mid:
                     await th.get_partial_message(mid).edit(embed=self.round_embed(pod, m["round"]),
                                                            view=self.round_view(pod, m["round"]))
+                    jump = f"https://discord.com/channels/{th.guild.id}/{th.id}/{mid}"
                 await th.send(f"📝 {self.match_label(m)} (reported by {interaction.user.mention})",
                               allowed_mentions=discord.AllowedMentions.none())
             self.mark(pod["id"])
+            for me, opp, w, l in ((m["a"], m["b"], aw, bw), (m["b"], m["a"], bw, aw)):
+                verdict = "✅ You won" if w > l else "▫️ You lost" if w < l else "➖ You drew"
+                text = (f"⚔️ **Opponent: {self.name(opp)}**" + (f"\n`{self.store.profile(opp)['arena']}`"
+                        if self.arena(opp) else "") + f"\n{verdict} {w}–{l}")
+                if jump:
+                    text += f"\n[View pairings]({jump})"
+                link = self.site_pod_link(pod, opp)
+                if link:
+                    text += (f"\n🃏 [{self.name(opp)}'s deck]({link})" if self.store.log(pod["id"])
+                             else f"\n🌐 [The pod on the site]({link})")
+                await self.dm(me, embed=discord.Embed(
+                    title=f"{pod['name']} · Round {m['round']} {'corrected' if again else 'reported'}",
+                    description=text, colour=discord.Colour.green() if w > l else discord.Colour.dark_grey()))
             pod = self.store.pod(pod["id"])
             current = self.store.matches(pod["id"], pod["round"])
             if pod["stage"] == "playing" and all(x["a_wins"] is not None for x in current):
@@ -668,6 +769,47 @@ class ReportButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ev:rep:
         await interaction.response.send_message(f"Result of **{a} vs {b}**:", view=v, ephemeral=True)
 
 
+COLOURS = [("WU", "Azorius"), ("UB", "Dimir"), ("BR", "Rakdos"), ("RG", "Gruul"), ("WG", "Selesnya"),
+           ("WB", "Orzhov"), ("UR", "Izzet"), ("BG", "Golgari"), ("WR", "Boros"), ("UG", "Simic"),
+           ("WUB", "Esper"), ("UBR", "Grixis"), ("BRG", "Jund"), ("WRG", "Naya"), ("WUG", "Bant"),
+           ("WBG", "Abzan"), ("WUR", "Jeskai"), ("UBG", "Sultai"), ("WBR", "Mardu"), ("URG", "Temur"),
+           ("W", "Mono white"), ("U", "Mono blue"), ("B", "Mono black"), ("R", "Mono red"), ("G", "Mono green")]
+
+
+class ColourSelect(discord.ui.DynamicItem[discord.ui.Select], template=r"ev:col:(?P<pod>\d+)"):
+    """In the round 1 DM: the player says what colours their deck is (shown on the site; beats the log's guess)."""
+
+    def __init__(self, pod_id):
+        super().__init__(discord.ui.Select(custom_id=f"ev:col:{pod_id}", placeholder="Your deck's colours",
+                                           options=[discord.SelectOption(label=f"{n} ({c})", value=c)
+                                                    for c, n in COLOURS]))
+        self.pod_id = pod_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["pod"]))
+
+    async def callback(self, interaction):
+        bot, c = interaction.client, self.item.values[0]
+        if not bot.store.set_colours(self.pod_id, interaction.user.id, c):
+            return await interaction.response.send_message("You're not playing in that pod.", ephemeral=True)
+        bot.mark(self.pod_id)
+        await interaction.response.send_message(f"Deck colours saved: **{dict(COLOURS)[c]} ({c})**.", ephemeral=True)
+
+
+HELP = """**Signing up.** Press a pod's button on the daily launcher (again to leave; **Leave** leaves them all). A pod's thread opens at {thread_at} players, and {lobby} minutes before the start the bot posts the Draftmancer link there and DMs everyone their own link.
+**Drafting.** The first one into Draftmancer is the host: pick the format and start. Build your deck in Draftmancer, then **Export** it to Arena.
+**Matches.** When decks are built, press **Start matches** (or `/pod start` in the thread). The bot DMs your opponent and their Arena ID each round. Challenge them on Arena (Limited Tournament Match, best of three), then press your match's button and pick the score. The next round starts when every match is in; after round {rounds} the standings go up.
+**After the draft.** Host: Draftmancer **Game Logs > Download**, then `/pod log` in the thread, so picks and decks go on the site.
+
+**Commands**
+`/profile arena: draftmancer: name: dms:` · your Arena ID (for pairings), Draftmancer name, site name, DMs on or off
+`/pod add` · `/pod edit` · `/pod cancel` · an extra pod today, change one that's posted, call one off
+`/pod start` · `/pod drop` · `/pod log` · in a pod's thread: pair round 1, drop out, add the draft log
+`/schedule list` · `/schedule add` · `/schedule edit` · `/schedule remove` · the pods posted every day
+`/pod here` · `/pod post` · admins: pick the launcher channel, post today's launcher now"""
+
+
 # ---- slash commands ---------------------------------------------------------------------------------------------
 def _choices(names, current):
     return [app_commands.Choice(name=n, value=n) for n in sorted(set(names)) if current.lower() in n.lower()][:25]
@@ -761,12 +903,12 @@ class PodCommands(app_commands.Group):
         await ch.send(f"⭐ {interaction.user.mention} added **{name}** ({format}) at <t:{int(when.timestamp())}:t>. "
                       f"Sign up on today's launcher.", allowed_mentions=discord.AllowedMentions.none())
 
-    @app_commands.command(description="Change a pod on today's launcher: its time, format or name")
+    @app_commands.command(description="Change a pod that's already posted: its time, format, name or emoji")
     @app_commands.describe(name="the pod to change", start="new start time, e.g. 20:30 (server time zone)",
-                           format="new set or cube", new_name="new name")
+                           format="new set or cube", new_name="new name", emoji="new emoji")
     @app_commands.autocomplete(name=open_pod_choices, format=format_choices)
     async def edit(self, interaction: discord.Interaction, name: str, start: str = None, format: str = None,
-                   new_name: str = None):
+                   new_name: str = None, emoji: str = None):
         bot = self.bot
         p = bot.open_pod(name)
         if p is None:
@@ -774,31 +916,14 @@ class PodCommands(app_commands.Group):
         if p["created_by"] != interaction.user.id and not bot.can_organise(interaction.user):
             return await interaction.response.send_message("Only its creator or an organiser can change it.",
                                                            ephemeral=True)
-        fields, said = {}, []
-        if start:
-            try:
-                when = next_start(bot.cfg, start, now())
-            except ValueError as e:
-                return await interaction.response.send_message(str(e), ephemeral=True)
-            fields.update(start_ts=int(when.timestamp()), lobby_sent=0)
-            said.append(f"now starts <t:{int(when.timestamp())}:F>")
-        if format:
-            fields["fmt"] = format[:60]
-            said.append(f"is now **{format}**")
-        if new_name:
-            fields["name"] = new_name[:60]
-            said.append(f"is now called **{new_name}**")
-        if not fields:
-            return await interaction.response.send_message("Give a new start, format or name.", ephemeral=True)
-        bot.store.update_pod(p["id"], **fields)
+        try:
+            when = next_start(bot.cfg, start, now()) if start else None
+        except ValueError as e:
+            return await interaction.response.send_message(str(e), ephemeral=True)
+        if not (when or format or new_name or emoji):
+            return await interaction.response.send_message("Give a new start, format, name or emoji.", ephemeral=True)
         await interaction.response.send_message(f"Changed **{p['name']}**.", ephemeral=True)
-        await bot.refresh(p["launcher_id"])
-        players = bot.store.players(p["id"])
-        where = (bot.get_channel(p["thread_id"]) if p["thread_id"] else None) or bot.channel()
-        if where is not None:                         # tell the people signed up
-            await where.send(f"✏️ {interaction.user.mention}: **{p['name']}** " + " and ".join(said) + ". "
-                             + " ".join(f"<@{u}>" for u in players if u != interaction.user.id),
-                             allowed_mentions=discord.AllowedMentions(users=True))
+        await bot.change_pod(p, interaction.user, when, format, new_name, emoji)
 
     @app_commands.command(description="Cancel a pod on today's launcher (its creator or an organiser)")
     @app_commands.describe(name="the pod's name")
@@ -826,6 +951,16 @@ class PodCommands(app_commands.Group):
         if pod_id and str(pod_id).isdigit():
             return self.bot.store.pod(int(pod_id))
         return self.bot.store.pod_by_thread(interaction.channel_id)
+
+    @app_commands.command(description="How the pods work, and every command")
+    async def help(self, interaction: discord.Interaction):
+        c = self.bot.cfg
+        e = discord.Embed(title="📖 How our pods work", colour=discord.Colour.green(),
+                          description=HELP.format(thread_at=c.thread_at, lobby=c.lobby_minutes, rounds=c.rounds))
+        links = " · ".join(f"[{t}]({u})" for t, u in (("Guide", c.guide_url), ("Pods site", c.site_url)) if u)
+        if links:
+            e.add_field(name="​", value=links, inline=False)
+        await interaction.response.send_message(embed=e, ephemeral=True)
 
     @app_commands.command(description="Pair round 1 once the draft is done (in the pod's thread)")
     async def start(self, interaction: discord.Interaction):
@@ -904,12 +1039,15 @@ class PodCommands(app_commands.Group):
 @app_commands.command(name="profile", description="Your Arena name (for pairings) and how you appear on the site")
 @app_commands.describe(arena="your Arena ID, like Name#12345 (shown to opponents in pairings, never on the site)",
                        draftmancer="the name you use in Draftmancer, if it isn't your Discord or Arena name",
-                       name="the name to show on the site (your Discord name if empty)")
+                       name="the name to show on the site (your Discord name if empty)",
+                       dms="get the lobby link, pairings and results by DM (default on)")
 async def profile_command(interaction: discord.Interaction, arena: str = None, draftmancer: str = None,
-                          name: str = None):
+                          name: str = None, dms: bool = None):
     bot = interaction.client
     bot.seen(interaction.user)
     fields = {k: v.strip()[:40] for k, v in (("arena", arena), ("draftmancer", draftmancer), ("site_name", name)) if v}
+    if dms is not None:
+        fields["dms"] = int(dms)
     if fields:
         bot.store.set_profile(interaction.user.id, **fields)
         bot.mark()
@@ -919,7 +1057,8 @@ async def profile_command(interaction: discord.Interaction, arena: str = None, d
     p = bot.store.profile(interaction.user.id)
     await interaction.response.send_message(
         f"{'Saved. ' if fields else ''}Arena: **{p['arena'] or 'not set'}** · Draftmancer: "
-        f"**{p['draftmancer'] or 'not set'}** · On the site: **{p['site_name'] or p['display']}**", ephemeral=True)
+        f"**{p['draftmancer'] or 'not set'}** · On the site: **{p['site_name'] or p['display']}** · DMs: "
+        f"**{'off' if p['dms'] == 0 else 'on'}**", ephemeral=True)
 
 
 
@@ -981,13 +1120,14 @@ class ScheduleCommands(app_commands.Group):
         await interaction.response.send_message(f"Added to the schedule: {self.line(bot.store.plan(plan.name))}.{note}",
                                                 ephemeral=True)
 
-    @app_commands.command(description="Change a scheduled pod (from the next launcher; /pod edit changes today's)")
+    @app_commands.command(description="Change a scheduled pod, and today's posted one too unless you say not to")
     @app_commands.describe(name="the scheduled pod", start="new start time, e.g. 19:30 (server time zone)",
                            format="new set or cube", days="daily, weekdays, weekends, or days like mon,wed,fri",
-                           emoji="new emoji", new_name="new name")
+                           emoji="new emoji", new_name="new name",
+                           today="also change today's pod if it's posted and hasn't started (default: yes)")
     @app_commands.autocomplete(name=plan_choices, format=format_choices)
     async def edit(self, interaction: discord.Interaction, name: str, start: str = None, format: str = None,
-                   days: str = None, emoji: str = None, new_name: str = None):
+                   days: str = None, emoji: str = None, new_name: str = None, today: bool = True):
         bot = self.bot
         p = bot.store.plan(name)
         if p is None:
@@ -1013,9 +1153,28 @@ class ScheduleCommands(app_commands.Group):
             return await interaction.response.send_message("Nothing to change: give a new start, format, days, "
                                                            "emoji or name.", ephemeral=True)
         bot.store.update_plan(p["id"], **fields)
-        today = " Today's launcher is unchanged: use /pod edit for that." if bot.open_pod(p["name"]) else ""
-        await interaction.response.send_message(f"Updated: {self.line(bot.store.plan(fields.get('name', p['name'])))}. "
-                                                f"This applies from the next launcher.{today}", ephemeral=True)
+        posted, note = bot.open_pod(p["name"]), ""
+        if posted is not None and today:
+            when = None
+            if "time" in fields:
+                day = datetime.strptime(bot.store.launcher(posted["launcher_id"])["day"], "%Y-%m-%d").date()
+                when = planned_start(bot.cfg, day, fields["time"])
+                if when <= now():
+                    when, note = None, " Today's start time is already past, so today's pod keeps its time."
+            changed = when or "fmt" in fields or "name" in fields or "emoji" in fields
+            if changed:
+                await interaction.response.defer(ephemeral=True)
+                await bot.change_pod(posted, interaction.user, when, fields.get("fmt"), fields.get("name"),
+                                     fields.get("emoji"))
+                note = " Today's pod is changed too, and its players have been told." + note
+        elif posted is not None:
+            note = " Today's pod is unchanged."
+        text = (f"Updated: {self.line(bot.store.plan(fields.get('name', p['name'])))}. It applies from the next "
+                f"launcher.{note}")
+        if interaction.response.is_done():
+            await interaction.followup.send(text, ephemeral=True)
+        else:
+            await interaction.response.send_message(text, ephemeral=True)
 
     @app_commands.command(description="Stop posting a scheduled pod (from the next launcher)")
     @app_commands.describe(name="the scheduled pod")
