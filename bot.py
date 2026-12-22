@@ -90,6 +90,14 @@ class PodBot(discord.Client):
         self.add_dynamic_items(PodButton, LeaveButton, NotifyButton, StartButton, ReportButton, ColourSelect, HostButton)
         self.tick.start()
         self.publisher.start()
+        asyncio.create_task(self.load_sets())
+
+    async def load_sets(self):
+        """Scryfall's set list, for format suggestions (autocomplete has to answer fast, so it's fetched ahead)."""
+        try:
+            await icons.load_sets()
+        except Exception:
+            log.exception("loading Scryfall's set list failed")
 
     def seen(self, user):
         """Keep each person's display name for pairings and the site."""
@@ -941,10 +949,27 @@ async def plan_choices(interaction, current: str):
 
 
 async def format_choices(interaction, current: str):
-    """Formats already in use, plus whatever is being typed (so a new one can be picked too)."""
-    s = interaction.client.store
-    used = [p["fmt"] for p in s.plans()] + [p["fmt"] for l in s.open_launchers() for p in s.pods(l["id"])]
-    return _choices(used + ([current] if current else []), current)
+    """Formats in use first, then every draftable set (newest first; type its name or code, like FIN) and common
+    cubes, then whatever is being typed, so a format that isn't listed can still be used."""
+    s, q = interaction.client.store, current.strip().lower()
+    if icons._sets is None:                        # not loaded yet (or Scryfall was down): try again in the background
+        asyncio.create_task(interaction.client.load_sets())
+    used = list(dict.fromkeys([p["fmt"] for p in s.plans()] +
+                              [p["fmt"] for l in s.open_launchers() for p in s.pods(l["id"])]))
+    known = icons.format_names()
+    code_hit = [(n, c) for n, c in known if q and c.lower() == q]
+    rest = [(n, c) for n, c in known if (n, c) not in code_hit and (not q or q in n.lower() or q in c.lower())]
+    rest.sort(key=lambda x: not x[0].lower().startswith(q))          # names starting with it first, else newest
+    cands = [(u, u) for u in used if q in u.lower()]
+    cands += [(f"{n} · {c}" if c else n, n) for n, c in code_hit + rest]
+    if q and not code_hit and not any(n.lower() == q for n, _ in known) and q not in (u.lower() for u in used):
+        cands.append((f"{current.strip()} (as typed)", current.strip()))
+    out, seen = [], set()
+    for label, value in cands:
+        if value.lower() not in seen:
+            seen.add(value.lower())
+            out.append(app_commands.Choice(name=label[:100], value=value[:100]))
+    return out[:25]
 
 
 class PodCommands(app_commands.Group):

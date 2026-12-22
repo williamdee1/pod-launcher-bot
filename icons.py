@@ -22,6 +22,31 @@ async def scryfall_sets(session):
     return _sets
 
 
+CUBES = ["Arena Cube", "Vintage Cube", "Peasant Cube", "Chaos Draft"]
+
+
+async def load_sets():
+    """Fetch Scryfall's set list once (the format suggestions and set icons share it)."""
+    async with aiohttp.ClientSession() as session:
+        return await scryfall_sets(session)
+
+
+def format_names(today=None):
+    """Draftable formats to suggest, newest first: sets that come in draft boosters (released, or out within two
+    months) as (name, code), then common cubes (code "")."""
+    import datetime as dt
+    today = today or dt.date.today()
+    soon = (today + dt.timedelta(days=60)).isoformat()
+    out = []
+    for s in _sets or []:
+        if (s["set_type"] in ("expansion", "core", "draft_innovation", "masters") and not s.get("digital")
+                and s.get("released_at", "9999") <= soon and s.get("card_count", 0) >= 100
+                and "jumpstart" not in s["name"].lower()):
+            out.append((s["name"], s["code"].upper(), s.get("released_at", "")))
+    out.sort(key=lambda x: x[2], reverse=True)
+    return [(n, c) for n, c, _ in out] + [(c, "") for c in CUBES]
+
+
 def find_set(sets, fmt):
     """The set a format names: its code ("FIN"), its name ("Final Fantasy"), or a name it starts with
     ("Final Fantasy Flashback"). None for cubes and unknown formats."""
