@@ -1,0 +1,128 @@
+"""Offline check of the whole flow with stand-in Discord objects: python test_flow.py (no token or network needed)."""
+import asyncio
+import tempfile
+from datetime import datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+import bot as B
+from launcher import Config, PodPlan, launcher_day, next_start, planned_start, render
+from store import Store
+
+sent = []
+
+
+class Msg:
+    def __init__(self, ch, content=None, embed=None, view=None):
+        self.id, self.ch, self.content, self.embed, self.view = 1000 + len(sent), ch, content, embed, view
+
+    async def edit(self, embed=None, view=None, **_):
+        self.embed, self.view = embed, view
+
+
+class Chan:
+    def __init__(self, cid, name):
+        self.id, self.name, self.msgs = cid, name, {}
+        self.guild = NS(roles=[], get_thread=lambda i: THREADS.get(i))
+        self.mention = f"#{name}"
+
+    async def send(self, content=None, embed=None, view=None, **_):
+        m = Msg(self, content, embed, view)
+        sent.append((self.name, content))
+        self.msgs[m.id] = m
+        return m
+
+    def get_partial_message(self, mid):
+        return self.msgs[mid]
+
+    async def create_thread(self, name, **_):
+        t = Chan(500 + len(THREADS), "thread:" + name)
+        THREADS[t.id] = t
+        return t
+
+
+THREADS = {}
+
+
+class Resp:
+    def __init__(self):
+        self.done, self.edited = False, None
+
+    def is_done(self):
+        return self.done
+
+    async def edit_message(self, **kw):
+        self.done, self.edited = True, kw
+
+    async def send_message(self, text, **_):
+        self.done = True
+        sent.append(("ephemeral", text))
+
+
+def interaction(uid):
+    async def follow(text, **_):
+        sent.append(("ephemeral", text))
+    return NS(user=NS(id=uid, mention=f"<@{uid}>"), response=Resp(), followup=NS(send=follow))
+
+
+async def main():
+    tmp = Path(tempfile.mkdtemp())
+    cfg = Config(timezone="Europe/London", post_time="09:00", thread_at=5, lobby_minutes=10,
+                 pods=[PodPlan("Early Pod", "19:00", "Reality Fracture", "🌅"),
+                       PodPlan("Late Pod", "00:30", "Star Trek", "🌙", days="mon,tue")])
+    # time maths
+    d = datetime(2026, 12, 22).date()
+    assert planned_start(cfg, d, "19:00").day == 22 and planned_start(cfg, d, "00:30").day == 23
+    t8 = datetime(2026, 12, 22, 8, 0, tzinfo=cfg.tz)
+    assert launcher_day(cfg, t8).day == 21 and launcher_day(cfg, t8 + timedelta(hours=2)).day == 22
+    assert next_start(cfg, "07:00", t8).day == 23 and next_start(cfg, "20:00", t8).day == 22
+    assert not PodPlan("x", "19:00", "f", days="mon,wed").runs_on(d)   # 22 Dec 2026 is a Tuesday
+
+    clock = [datetime(2026, 12, 22, 9, 0, 30, tzinfo=cfg.tz)]
+    B.now = lambda: clock[0]
+    b = B.PodBot.__new__(B.PodBot)                 # no network: skip discord.Client's own setup
+    b.cfg, b.store = cfg, Store(tmp / "t.db")
+    ch = Chan(1, "pod-draft-coordination")
+    chans = {1: ch}
+    b.get_channel = lambda i: chans.get(i) or THREADS.get(i)
+    b.store.set("channel_id", 1)
+
+    await b._tick()                                  # 09:00:30 -> today's launcher goes up
+    L = b.store.launcher_for("2026-12-22")
+    pods = b.store.pods(L["id"])
+    assert [p["name"] for p in pods] == ["Early Pod", "Late Pod"], pods
+    early = pods[0]["id"]
+    msg = ch.msgs[L["message_id"]]
+    assert len(msg.view.children) == 4              # 2 pods + Leave + Notifications
+
+    for uid in range(1, 6):                          # five sign-ups: the thread opens at the fifth
+        await b.toggle(interaction(uid), early)
+    assert b.store.pod(early)["thread_id"] in THREADS
+    await b.toggle(interaction(6), early)            # a sixth joins the thread
+    await b.toggle(interaction(6), early)            # and clicks again to leave
+    assert len(b.store.players(early)) == 5
+
+    clock[0] = datetime(2026, 12, 22, 18, 51, tzinfo=cfg.tz)
+    await b._tick()                                  # 9 minutes before: the Draftmancer link
+    assert any("draftmancer.com/?session=" in (c or "") for _, c in sent)
+    clock[0] = datetime(2026, 12, 22, 19, 0, 5, tzinfo=cfg.tz)
+    await b._tick()                                  # started: no more sign-ups for it
+    r = interaction(9)
+    await b.toggle(r, early)
+    assert sent[-1] == ("ephemeral", "That pod has already started.")
+    assert len(msg.view.children) == 3              # only Late Pod left
+
+    clock[0] = datetime(2026, 12, 23, 0, 31, tzinfo=cfg.tz)
+    await b._tick()                                  # Late Pod never filled; launcher finished
+    assert b.store.launcher(L["id"])["done"] == 1 and msg.view is None
+    text = render(cfg, d, b.store.pods(L["id"]), {p["id"]: b.store.players(p["id"]) for p in b.store.pods(L["id"])},
+                  0)
+    print(text["title"])
+    for name, value, _ in text["fields"]:
+        if name != "​":
+            print(" ", name, "|", value.replace("\n", " / "))
+    print("\n".join(f"  [{w}] {c}" for w, c in sent if c))
+    print("all checks passed")
+
+
+asyncio.run(main())

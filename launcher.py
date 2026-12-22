@@ -1,0 +1,126 @@
+"""Settings, start times and the launcher's text. Nothing here talks to Discord, so it can be tested offline."""
+import re
+import secrets
+import tomllib
+from dataclasses import dataclass, field
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
+@dataclass
+class PodPlan:
+    name: str
+    time: str
+    format: str
+    emoji: str = ""
+    role: str = ""
+    days: str = "daily"
+
+    def runs_on(self, day: date):
+        return self.days.strip().lower() == "daily" or DAYS[day.weekday()] in re.split(r"[,\s]+", self.days.lower())
+
+
+@dataclass
+class Config:
+    timezone: str = "Europe/London"
+    post_time: str = "09:00"
+    thread_at: int = 5
+    max_players: int = 0
+    lobby_minutes: int = 10
+    queue_role: str = "Pod Draft Queue"
+    guide_url: str = ""
+    pods: list = field(default_factory=list)
+
+    @property
+    def tz(self):
+        return ZoneInfo(self.timezone)
+
+
+def load_config(path):
+    with open(path, "rb") as f:
+        raw = tomllib.load(f)
+    pods = [PodPlan(**p) for p in raw.pop("pod", [])]
+    cfg = Config(**raw, pods=pods)
+    for t in [cfg.post_time] + [p.time for p in pods]:
+        parse_hhmm(t)
+    return cfg
+
+
+def parse_hhmm(s):
+    m = re.fullmatch(r"\s*(\d{1,2})[:.](\d{2})\s*", s or "")
+    if not m or int(m[1]) > 23 or int(m[2]) > 59:
+        raise ValueError(f"'{s}' isn't a time like 19:30")
+    return time(int(m[1]), int(m[2]))
+
+
+def planned_start(cfg, day, hhmm):
+    """A daily pod's start on the launcher for `day`: a time earlier than the post time is the next day."""
+    t = parse_hhmm(hhmm)
+    d = day + timedelta(days=1) if t < parse_hhmm(cfg.post_time) else day
+    return datetime.combine(d, t, cfg.tz)
+
+
+def next_start(cfg, hhmm, now):
+    """An extra pod's start: the next time the clock shows `hhmm`."""
+    local = now.astimezone(cfg.tz)
+    start = datetime.combine(local.date(), parse_hhmm(hhmm), cfg.tz)
+    return start if start > local else start + timedelta(days=1)
+
+
+def launcher_day(cfg, now):
+    """The launcher day `now` belongs to: before today's post time it's still yesterday's launcher."""
+    local = now.astimezone(cfg.tz)
+    return local.date() if local.time() >= parse_hhmm(cfg.post_time) else local.date() - timedelta(days=1)
+
+
+def session_name(pod_name, start):
+    slug = re.sub(r"[^a-z0-9]+", "-", pod_name.lower()).strip("-")[:20] or "pod"
+    return f"{slug}-{start:%b%d}-{secrets.token_hex(2)}".lower()
+
+
+def draftmancer_link(session):
+    return f"https://draftmancer.com/?session={session}"
+
+
+def status(cfg, pod, n, now_ts):
+    if pod["closed"]:
+        return "started" if n >= cfg.thread_at else "unfilled"
+    if pod["lobby_sent"]:
+        return "lobby" if n >= cfg.thread_at else "unfilled"
+    return "open"
+
+
+def render(cfg, day, pods, players, now_ts, role_ids=None):
+    """The launcher embed as plain data: {title, description, fields: [(name, value, inline)]}.
+    `players` maps pod id -> user ids in sign-up order; `role_ids` maps role name -> id, for mentions."""
+    role_ids = role_ids or {}
+    fmts = list(dict.fromkeys(p["fmt"] for p in pods))
+    desc = "**Choose a time and format to draft**"
+    if fmts:
+        desc += "\n" + "\n".join(f"🃏 **{f}**" for f in fmts)
+    fields = []
+    for p in pods:
+        ids, ts = players.get(p["id"], []), p["start_ts"]
+        st = status(cfg, p, len(ids), now_ts)
+        role = f"<@&{role_ids[p['role']]}> " if p["role"] in role_ids else ""
+        cap = f"/{cfg.max_players}" if cfg.max_players else ""
+        lines = [f"<t:{ts}:F>" + (f" · <t:{ts}:R>" if st == "open" else ""),
+                 f"{role}**{p['fmt']}** ({len(ids)}{cap})"]
+        if st == "lobby":
+            lines.append(f"🟢 Lobby open in <#{p['thread_id']}>")
+        elif st == "started":
+            lines.append(f"✅ Started" + (f" in <#{p['thread_id']}>" if p["thread_id"] else ""))
+        elif st == "unfilled":
+            lines.append(f"⏹️ Didn't fill ({len(ids)}/{cfg.thread_at})")
+        lines += [f"> <@{u}>" for u in ids] or ["> –"]
+        fields.append((f"{p['emoji'] or '🗓️'} {p['name']}", "\n".join(lines)[:1024], True))
+        if len(fields) % 3 == 2:                     # two columns: a blank third field after every pair
+            fields.append(("​", "​", True))
+    if fields and fields[-1][0] == "​":
+        fields.pop()
+    fields.append(("​", f"▪️ A pod's thread opens at **{cfg.thread_at} players**\n"
+                             f"▪️ The Draftmancer link goes in the thread **{cfg.lobby_minutes} minutes before** the start\n"
+                             f"◈ Sign up for every pod you would play; click a pod again to leave it", False))
+    return {"title": f"🚀 Daily Pod Launcher · {day:%a %d %b}", "description": desc, "fields": fields}

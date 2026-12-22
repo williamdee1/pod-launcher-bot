@@ -1,0 +1,30 @@
+# Pod Launcher settings. Restart the bot after changing this file.
+# Times are in `timezone`. Discord shows everyone the times in their own time zone.
+
+timezone = "Europe/London"
+post_time = "09:00"      # when each day's launcher is posted
+thread_at = 5            # a pod's thread opens once this many players have signed up
+max_players = 0          # most players per pod; 0 = no limit (Draftmancer takes up to 16)
+lobby_minutes = 10       # the Draftmancer link goes in the thread this long before the start
+queue_role = "Pod Draft Queue"   # mentioned by each daily post; the Notifications button gives or removes it
+guide_url = ""           # optional: a page explaining how your pods work (adds a Guide button)
+
+# The pods posted every day. Add one [[pod]] block per pod.
+#   time:   start time. A time earlier than post_time counts as the next day (e.g. "00:30").
+#   days:   "daily", or a list of days like "mon,wed,fri".
+#   role:   optional role to show beside the pod (create it in Discord first).
+#   emoji:  shown on the pod's button and in the launcher.
+
+[[pod]]
+name = "Early Pod"
+emoji = "🌅"
+time = "19:00"
+format = "Reality Fracture"
+days = "daily"
+
+[[pod]]
+name = "Late Pod"
+emoji = "🌙"
+time = "21:30"
+format = "Reality Fracture"
+days = "daily"
