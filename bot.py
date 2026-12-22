@@ -87,7 +87,7 @@ class PodBot(discord.Client):
         return self.set_codes.get(fmt.strip().lower(), "")
 
     async def setup_hook(self):
-        self.add_dynamic_items(PodButton, LeaveButton, NotifyButton, StartButton, ReportButton, ColourSelect)
+        self.add_dynamic_items(PodButton, LeaveButton, NotifyButton, StartButton, ReportButton, ColourSelect, HostButton)
         self.tick.start()
         self.publisher.start()
 
@@ -355,13 +355,14 @@ class PodBot(discord.Client):
         thread = self.get_channel(pod["thread_id"]) or await self.fetch_channel(pod["thread_id"])
         players = self.store.players(pod["id"])
         view = discord.ui.View(timeout=None)
+        view.add_item(HostButton(pod["id"]))
         view.add_item(StartButton(pod["id"]))
         await thread.send(f"🟢 **{pod['name']}** starts <t:{pod['start_ts']}:R>. Draftmancer lobby: "
                           f"{draftmancer_link(pod['session'])}\nThe first one in is the host: set the format to "
-                          f"**{pod['fmt']}** in the session settings, then start once everyone is in "
-                          f"({len(players)} signed up).\nWhen the draft is over and decks are built, press **Start "
-                          f"matches** for round 1 pairings. Host: please download the draft log (Game Logs > "
-                          f"Download) and attach it here with `/pod log`, so it goes on the site.\n"
+                          f"**{pod['fmt']}** in the session settings, press **I'm hosting** here, then start once "
+                          f"everyone is in ({len(players)} signed up).\nWhen the draft is over and decks are built, "
+                          f"press **Start matches** for round 1 pairings. The host then gets a DM about saving the "
+                          f"draft log for the site.\n"
                           + " ".join(f"<@{u}>" for u in players),
                           view=view, allowed_mentions=discord.AllowedMentions(users=True))
         for u in players:                       # each player's own link joins Draftmancer under their name
@@ -424,6 +425,7 @@ class PodBot(discord.Client):
         self.store.update_pod(pod["id"], stage="playing", pairing=kind, round=0)
         self.mark(pod["id"])
         await self.pair_next(self.store.pod(pod["id"]))
+        await self.ask_for_log(self.store.pod(pod["id"]), fallback=interaction.user)
 
     async def pair_next(self, pod):
         r = pod["round"] + 1
@@ -575,6 +577,82 @@ class PodBot(discord.Client):
         pod = self.store.pod(pod["id"])
         self.mark(pod["id"])
         await self.post_standings(pod, final=True)
+        await self.ask_for_log(pod, reminder=True)
+
+    # ---- the draft log ---------------------------------------------------------------------------------------------
+    async def ask_for_log(self, pod, fallback=None, reminder=False):
+        """DM the host how to put the draft on the site: once when the draft ends (matches start), once more when the
+        pod finishes if it still isn't in. Without a host claimed, the DM goes to whoever started the matches."""
+        key = f"logdm{'2' if reminder else ''}:{pod['id']}"
+        if self.store.log(pod["id"]) or self.store.get(key):
+            return
+        first = self.store.get(f"logdm:{pod['id']}")             # who got the first DM (the reminder goes there too)
+        host = pod["host"] or (fallback.id if fallback else None) or (int(first) if first else None) or pod["created_by"]
+        if not host:
+            return
+        self.store.set(key, host)
+        guess = "" if pod["host"] else ("You started the matches, so I'm guessing you hosted the Draftmancer table. "
+                                         "If not, please forward this to whoever did.\n\n")
+        e = discord.Embed(
+            title=f"📜 {'Reminder: ' if reminder else ''}save the {pod['name']} draft for the site",
+            colour=discord.Colour.gold(), description=guess + (
+                "1. Once everyone has built their deck in Draftmancer, open **Game Logs** in Draftmancer.\n"
+                f"2. Find this draft ({pod['fmt']}) and press **Download**. You get a file called `DraftLog_….txt`.\n"
+                "3. **Drop that file here**, in this DM, or attach it with `/pod log` in the pod's thread.\n\n"
+                "Everyone's picks and decks then go on the site, next to the results."))
+        link = self.site_pod_link(pod) if self.cfg.site_url else ""
+        if link:
+            e.add_field(name="\u200b", value=f"[The pod on the site]({link})", inline=False)
+        sent = await self.dm(host, embed=e)
+        if sent is None and reminder:                     # DMs off or closed: say it in the thread instead
+            th = await self.thread_of(pod)
+            if th is not None:
+                await th.send(f"📜 <@{host}>, the draft log isn't in yet: Draftmancer **Game Logs > Download**, "
+                              f"then `/pod log` here.", allowed_mentions=discord.AllowedMentions(users=True))
+
+    async def save_log(self, pod, raw, user):
+        """Store a Draftmancer log for the pod and say how it went (raises ValueError if it isn't one)."""
+        lg = draftlog.parse(raw)
+        self.store.set_log(pod["id"], raw, user.id)
+        players = [e["user_id"] for e in self.store.entrants(pod["id"])] or self.store.players(pod["id"])
+        found, missing = draftlog.match_players(lg, players, self.store.profiles())
+        decks = sum(1 for pl in lg["players"] if pl["main"])
+        note = (f"Saved the draft log for **{pod['name']}**: {len(lg['players'])} drafters, {decks} with a deck built "
+                f"in Draftmancer.")
+        if missing:
+            note += (f"\nI couldn't tell who these Draftmancer names are: {', '.join(missing)}. Each of them can run "
+                     f"`/profile draftmancer:<name>` and the site will pick it up.")
+        link = self.site_pod_link(pod) if self.cfg.site_url else ""
+        if link:
+            note += f"\nIt'll be on the site in a few minutes: {link}"
+        self.mark(pod["id"])
+        th = await self.thread_of(pod)
+        if th is not None:
+            await th.send(f"📜 {user.mention} added the draft log.", allowed_mentions=discord.AllowedMentions.none())
+        return note
+
+    async def on_message(self, message):
+        """A draft log dropped into a DM with the bot: attach it to the sender's latest pod that needs one."""
+        if message.author.bot or message.guild is not None or not message.attachments:
+            return
+        f = next((a for a in message.attachments if a.filename.lower().endswith((".txt", ".json"))), None)
+        if f is None:
+            return
+        uid, cutoff = message.author.id, time.time() - 3 * 86400
+        mine = [p for p in self.store.all_pods() if p["closed"] and p["start_ts"] >= cutoff
+                and (p["host"] == uid or uid in self.store.players(p["id"]))]
+        if not mine:
+            return await message.reply("I couldn't find a pod of yours from the last three days to attach this to. "
+                                       "You can use `/pod log` in the pod's thread instead.")
+        pod = max([p for p in mine if not self.store.log(p["id"])] or mine,
+                  key=lambda p: (p["host"] == uid, p["start_ts"]))
+        if f.size > draftlog.MAX_BYTES:
+            return await message.reply("That file is too big for a draft log.")
+        try:
+            note = await self.save_log(pod, (await f.read()).decode("utf-8", "replace"), message.author)
+        except ValueError as e:
+            return await message.reply(str(e))
+        await message.reply(note)
 
     async def post_standings(self, pod, final, edit_only=False):
         th = await self.thread_of(pod)
@@ -692,6 +770,32 @@ class NotifyButton(discord.ui.DynamicItem[discord.ui.Button], template=r"pod:not
         await interaction.response.send_message(msg, ephemeral=True)
 
 
+class HostButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ev:host:(?P<pod>\d+)"):
+    """Under the lobby message: whoever opened the Draftmancer table says so, and gets the log DM after the draft."""
+
+    def __init__(self, pod_id):
+        super().__init__(discord.ui.Button(label="I'm hosting", emoji="🎩", style=discord.ButtonStyle.secondary,
+                                           custom_id=f"ev:host:{pod_id}"))
+        self.pod_id = pod_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["pod"]))
+
+    async def callback(self, interaction):
+        bot = interaction.client
+        bot.seen(interaction.user)
+        pod = bot.store.pod(self.pod_id)
+        if pod is None or interaction.user.id not in bot.store.players(self.pod_id):
+            return await interaction.response.send_message("Only the pod's players can host it.", ephemeral=True)
+        if pod["host"] == interaction.user.id:
+            return await interaction.response.send_message("You're already the host.", ephemeral=True)
+        bot.store.update_pod(self.pod_id, host=interaction.user.id)
+        await interaction.response.send_message(
+            f"🎩 {interaction.user.mention} is hosting the Draftmancer table. After the draft I'll DM them about "
+            f"saving the draft log for the site.", allowed_mentions=discord.AllowedMentions.none())
+
+
 class StartButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ev:start:(?P<pod>\d+)"):
     """Under the lobby message: pairs round 1 once the draft is done (a player in the pod or an organiser)."""
 
@@ -800,7 +904,7 @@ class ColourSelect(discord.ui.DynamicItem[discord.ui.Select], template=r"ev:col:
 HELP = """**Signing up.** Press a pod's button on the daily launcher (again to leave; **Leave** leaves them all). A pod's thread opens at {thread_at} players, and {lobby} minutes before the start the bot posts the Draftmancer link there and DMs everyone their own link.
 **Drafting.** The first one into Draftmancer is the host: pick the format and start. Build your deck in Draftmancer, then **Export** it to Arena.
 **Matches.** When decks are built, press **Start matches** (or `/pod start` in the thread). The bot DMs your opponent and their Arena ID each round. Challenge them on Arena (Limited Tournament Match, best of three), then press your match's button and pick the score. The next round starts when every match is in; after round {rounds} the standings go up.
-**After the draft.** Host: Draftmancer **Game Logs > Download**, then `/pod log` in the thread, so picks and decks go on the site.
+**After the draft.** Hosts press **I'm hosting** under the lobby message; when matches start the bot DMs them how to save the draft (Draftmancer **Game Logs > Download**, then drop the file into the DM, or `/pod log` in the thread), so picks and decks go on the site.
 
 **Commands**
 `/profile arena: draftmancer: name: dms:` · your Arena ID (for pairings), Draftmancer name, site name, DMs on or off
@@ -986,29 +1090,11 @@ class PodCommands(app_commands.Group):
         if file.size > draftlog.MAX_BYTES:
             return await interaction.response.send_message("That file is too big for a draft log.", ephemeral=True)
         await interaction.response.defer(ephemeral=True)
-        raw = (await file.read()).decode("utf-8", "replace")
         try:
-            lg = draftlog.parse(raw)
+            note = await bot.save_log(p, (await file.read()).decode("utf-8", "replace"), interaction.user)
         except ValueError as e:
             return await interaction.followup.send(str(e), ephemeral=True)
-        bot.store.set_log(p["id"], raw, interaction.user.id)
-        players = [e["user_id"] for e in bot.store.entrants(p["id"])] or bot.store.players(p["id"])
-        found, missing = draftlog.match_players(lg, players, bot.store.profiles())
-        decks = sum(1 for pl in lg["players"] if pl["main"])
-        note = (f"Saved the draft log for **{p['name']}**: {len(lg['players'])} drafters, {decks} with a deck built "
-                f"in Draftmancer.")
-        if missing:
-            note += (f"\nI couldn't tell who these Draftmancer names are: {', '.join(missing)}. Each of them can run "
-                     f"`/profile draftmancer:<name>` and the site will pick it up.")
-        bot.mark(p["id"])
         await interaction.followup.send(note, ephemeral=True)
-        th = await bot.thread_of(p)
-        if th is not None and th.id != interaction.channel_id:
-            await th.send(f"📜 {interaction.user.mention} added the draft log.",
-                          allowed_mentions=discord.AllowedMentions.none())
-        elif th is not None:
-            await th.send(f"📜 Draft log added by {interaction.user.mention}.",
-                          allowed_mentions=discord.AllowedMentions.none())
 
     @app_commands.command(description="Drop out of this pod's matches (or drop a player, for organisers)")
     @app_commands.describe(player="who drops (yourself if empty)")

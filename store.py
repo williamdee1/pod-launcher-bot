@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS profiles (user_id INTEGER PRIMARY KEY, display TEXT, 
                                      site_name TEXT);
 """
 # columns added after the first release (ALTER TABLE for databases made before them)
-ADDED = {"pods": {"stage": "TEXT DEFAULT ''", "pairing": "TEXT", "round": "INTEGER DEFAULT 0", "slug": "TEXT"},
+ADDED = {"pods": {"stage": "TEXT DEFAULT ''", "pairing": "TEXT", "round": "INTEGER DEFAULT 0", "slug": "TEXT",
+                  "host": "INTEGER"},
          "entrants": {"colours": "TEXT"}, "profiles": {"dms": "INTEGER DEFAULT 1"}}
 
 

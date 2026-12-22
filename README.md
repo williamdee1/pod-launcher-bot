@@ -21,6 +21,7 @@ Each day at `post_time` the bot posts a **Daily Pod Launcher** in your coordinat
 - **`/pod help`** shows how it all works, with links to the guide and site.
 - **Editing posted pods.** `/pod edit` changes any pod already on a launcher. `/schedule edit` also updates today's posted pod of that name, unless `today:False` is given, and tells its players.
 - **`/pod drop`.** Drops you, or someone else if you're an organiser, from future rounds.
+- **The host's log DM.** The lobby message has an **I'm hosting** button. When the matches start, the bot DMs the host, or whoever pressed Start matches if no one claimed it, how to download the Draftmancer log. They can simply drop the file into that DM: the bot attaches it to their latest pod from the last three days that needs one. If the log still isn't in when the pod finishes, the host gets one reminder, or the thread does if their DMs are closed.
 - **`/pod log`.** Attach Draftmancer's draft log: Game Logs, then Download on the draft, giving a `DraftLog_....txt` file. The bot matches Draftmancer names to Discord people by `/profile draftmancer:`, then display or site name, then Arena name. It says who it couldn't place.
 - **`/profile arena draftmancer name`.** Your Arena ID, shown in pairings and never on the site; your Draftmancer name; and the name the site shows.
 - "Organisers" for results and drops means Manage Server, or the `organiser_role` once you set one.

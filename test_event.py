@@ -116,7 +116,16 @@ def fake_log(names, cards, rng, team=False):
             "delayed": False, "teamDraft": team}
 
 
-async def run_event(b, rng, cards, n, kind, start_ts, name):
+class Attachment:
+    def __init__(self, raw):
+        self.filename, self.raw, self.size = "DraftLog_test.txt", raw, len(raw)
+
+    async def read(self):
+        return self.raw.encode()
+
+
+async def run_event(b, rng, cards, n, kind, start_ts, name, upload="before"):
+    """upload: "before" (log in before matches), "dm" (the host claims hosting, then drops it in the DM), "none"."""
     lid = b.store.add_launcher(f"2026-12-{20 + n % 7}", 1)
     pid = b.store.add_pod(lid, name, "🌅", "Reality Fracture", "", start_ts, session="s")
     th = Chan(900 + pid, f"thread{pid}")
@@ -132,7 +141,11 @@ async def run_event(b, rng, cards, n, kind, start_ts, name):
     lg = draftlog.parse(raw)
     found, missing = draftlog.match_players(lg, uids, b.store.profiles())
     assert len(found) == n and not missing, (found, missing)
-    b.store.set_log(pid, raw, uids[0])
+    if upload == "before":
+        b.store.set_log(pid, raw, uids[0])
+    if upload == "dm":
+        await B.HostButton(pid).callback(inter(uids[1]))
+        assert b.store.pod(pid)["host"] == uids[1]
 
     i = inter(uids[0], channel_id=th.id)
     if kind == "team":
@@ -141,6 +154,20 @@ async def run_event(b, rng, cards, n, kind, start_ts, name):
         await B.begin(i, pid)
     pod = b.store.pod(pid)
     assert pod["stage"] == "playing" and pod["round"] == 1
+    asked = [d for d in DMS if "save the" in d[1] and name in d[1]]
+    if upload == "dm":                       # the host is asked, and drops the file into the DM
+        assert [d[0] for d in asked] == [uids[1]], asked
+        replies = []
+
+        async def reply(text):
+            replies.append(text)
+        await b.on_message(NS(author=NS(id=uids[1], bot=False, mention=f"<@{uids[1]}>"), guild=None,
+                              attachments=[Attachment(raw)], reply=reply))
+        assert b.store.log(pid) and "Saved the draft log" in replies[-1], replies
+    elif upload == "none":                   # no host claimed: whoever started the matches is asked
+        assert [d[0] for d in asked] == [uids[0]], asked
+    else:
+        assert not asked
     if kind == "swiss":                                        # round 1 across the table: seat i vs seat i + n/2
         r1 = b.store.matches(pid, 1)
         seat = {e["user_id"]: e["seat"] for e in b.store.entrants(pid)}
@@ -197,11 +224,12 @@ async def main():
     print("Swiss:", [(x["place"], x["player"], f"{x['mw']}-{x['ml']}", round(x["omw"], 2)) for x in rows])
 
     # 7 players: one bye a round, never twice to the same player
-    pid7, u7 = await run_event(b, rng, cards, 7, "swiss", 1797970000, "Late Pod")
+    pid7, u7 = await run_event(b, rng, cards, 7, "swiss", 1797970000, "Late Pod", upload="none")
     byes = [m["a"] for m in b.store.matches(pid7) if m["b"] is None]
     assert len(byes) == 3 and len(set(byes)) == 3, byes
+    assert [d[0] for d in DMS if d[1].startswith("📜 Reminder") and "Late Pod" in d[1]] == [u7[0]]   # once more at the end
 
-    pid6, u6 = await run_event(b, rng, cards, 6, "team", 1797980000, "Team Pod")
+    pid6, u6 = await run_event(b, rng, cards, 6, "team", 1797980000, "Team Pod", upload="dm")
     ents = b.store.entrants(pid6)
     a = [e["user_id"] for e in ents if e["team"] == 0]
     bb = [e["user_id"] for e in ents if e["team"] == 1]
@@ -217,6 +245,7 @@ async def main():
     files = publish.site_data(b.store, cfg, b.set_code)
     idx = json.loads(files["data/index.json"])
     assert len(idx["past"]) == 3 and all(p["slug"] for p in idx["past"])
+    assert [p["has_log"] for p in idx["past"]] == [True, False, True], [p["has_log"] for p in idx["past"]]
     pod = json.loads(files[f"data/pods/{idx['past'][-1]['slug']}.json"])
     assert len(pod["players"]) == 8 and all(len(p["picks"]) == 42 for p in pod["players"].values())
     assert pod["players"][str(uids[2])]["colours"] == "WUB"          # the player's own pick beats the log's guess
