@@ -12,6 +12,11 @@ Each day at `post_time` the bot posts a **Daily Pod Launcher** in your coordinat
 - `/pod cancel name`: cancel a pod on today's launcher.
 - `/pod edit` and `/pod cancel` work for the pod's creator and for organisers.
 
+## Set icons and the guide
+
+- A pod whose format is a Magic set gets that set's symbol on its button and in the launcher. The format can be the set's name (`Final Fantasy`) or its code (`FIN`), and names that start with one work too (`Final Fantasy Flashback`). The bot takes the symbol from Scryfall and saves it once as one of the bot's own emojis, named like `set_fin`. Cubes get 🧊; other formats keep the pod's emoji.
+- The **Guide** button opens `guide_url`. The guide is `docs/index.html`, published by GitHub Pages at https://williamdee1.github.io/pod-launcher-bot/. Edit it and push, and the page updates within a minute or two.
+
 ## Changing the daily pods
 
 The schedule of daily pods lives in the bot's database, so anyone allowed can change it from Discord, with no file edits or redeploys:
