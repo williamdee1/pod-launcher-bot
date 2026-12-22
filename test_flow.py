@@ -69,6 +69,9 @@ class Resp:
     async def defer(self, **_):
         self.done = True
 
+    async def send_modal(self, modal):
+        self.done, self.modal = True, modal
+
     async def send_message(self, text, **_):
         self.done = True
         sent.append(("ephemeral", text))
@@ -118,12 +121,12 @@ async def main():
     assert [p["name"] for p in pods] == ["Early Pod", "Late Pod"], pods
     early = pods[0]["id"]
     msg = ch.msgs[L["message_id"]]
-    assert len(msg.view.children) == 4              # 2 pods + Leave + Notifications
+    assert len(msg.view.children) == 5              # 2 pods + Leave + Link + Notifications
     assert str(msg.view.children[0].item.emoji) == "<:set_fra:111>" and "<:set_trk:222> **Star Trek**" in msg.embed.description
 
     sc, pc = B.ScheduleCommands(b), B.PodCommands(b)
     await sc.add.callback(sc, interaction(1), name="Bonus Pod", start="21:00", format="Final Fantasy", days="weekdays")
-    assert "on today's launcher too" in sent[-1][1] and len(msg.view.children) == 5
+    assert "on today's launcher too" in sent[-1][1] and len(msg.view.children) == 6
     await sc.edit.callback(sc, interaction(1), name="early pod", start="19:30", today=False)
     assert b.store.plan("Early Pod")["time"] == "19:30" and "Today's pod is unchanged" in sent[-1][1]
     assert b.open_pod("Early Pod")["start_ts"] == planned_start(cfg, d, "19:00").timestamp()
@@ -143,6 +146,31 @@ async def main():
     assert await sc.interaction_check(i)
     cfg.organiser_role = ""
 
+    # signing up without an Arena ID opens the link form; submitting it links them and signs them up
+    i = interaction(1)
+    await b.toggle(i, early)
+    form = i.response.modal
+    assert isinstance(form, B.LinkModal) and b.store.players(early) == []
+    form.arena._value = "Not an ID"
+    j = interaction(1)
+    await form.on_submit(j)
+    assert "doesn't look like an Arena ID" in sent[-1][1] and not b.linked(1)
+    form.arena._value, form.draftmancer._value = "Sam #12345", ""
+    j = interaction(1)
+    await form.on_submit(j)
+    assert b.store.profile(1)["arena"] == "Sam#12345" and b.store.players(early) == [1]
+    assert "Linked" in sent[-1][1] and "You're in" in sent[-1][1]
+    await b.toggle(interaction(1), early)                     # leave again, to run the rest as before
+    for uid in range(2, 6):
+        b.store.set_profile(uid, arena=f"P{uid}#{10000 + uid}")
+    cfg.require_arena = False                       # and someone with no ID can still join when it's off: flagged
+    i7 = interaction(7)
+    await b.toggle(i7, early)
+    assert "Link your Arena ID" in sent[-1][1]
+    emb = i7.response.edited["embed"]
+    assert "⚠️" in [f for f in emb.fields if "Early" in f.name][0].value and "No Arena ID linked" in emb.fields[-1].value
+    await b.toggle(interaction(7), early)
+    cfg.require_arena = True
     for uid in range(1, 6):                          # five sign-ups: the thread opens at the fifth
         await b.toggle(interaction(uid), early)
     assert b.store.pod(early)["thread_id"] in THREADS
@@ -158,7 +186,7 @@ async def main():
     r = interaction(9)
     await b.toggle(r, early)
     assert sent[-1] == ("ephemeral", "That pod has already started.")
-    assert len(msg.view.children) == 4              # Late Pod and Bonus Pod left
+    assert len(msg.view.children) == 5              # Late Pod and Bonus Pod left
 
     clock[0] = datetime(2026, 12, 23, 0, 31, tzinfo=cfg.tz)
     await b._tick()                                  # Late Pod never filled; launcher finished

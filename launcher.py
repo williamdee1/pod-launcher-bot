@@ -36,6 +36,7 @@ class Config:
     site_url: str = ""
     rounds: int = 3
     dms: bool = True
+    require_arena: bool = True
     pods: list = field(default_factory=list)
 
     @property
@@ -118,11 +119,14 @@ def status(cfg, pod, n, now_ts):
     return "open"
 
 
-def render(cfg, day, pods, players, now_ts, role_ids=None, icon=lambda fmt: None):
+def render(cfg, day, pods, players, now_ts, role_ids=None, icon=lambda fmt: None, linked=None):
     """The launcher embed as plain data: {title, description, fields: [(name, value, inline)]}.
     `players` maps pod id -> user ids in sign-up order; `role_ids` maps role name -> id, for mentions;
-    `icon(format)` is the format's set icon (an emoji) or None."""
+    `icon(format)` is the format's set icon (an emoji) or None; `linked` is the set of users with an Arena ID
+    (the others get a ⚠️; None = don't flag anyone)."""
     role_ids = role_ids or {}
+    flag = (lambda u: "" if u in linked else " ⚠️") if linked is not None else (lambda u: "")
+    unlinked = linked is not None and any(u not in linked for ids in players.values() for u in ids)
     fmts = list(dict.fromkeys(p["fmt"] for p in pods))
     desc = "**Choose a time and format to draft**"
     if fmts:
@@ -142,7 +146,7 @@ def render(cfg, day, pods, players, now_ts, role_ids=None, icon=lambda fmt: None
             lines.append(f"✅ Started" + (f" in <#{p['thread_id']}>" if p["thread_id"] else ""))
         elif st == "unfilled":
             lines.append(f"⏹️ Didn't fill ({len(ids)}/{cfg.thread_at})")
-        lines += [f"> <@{u}>" for u in ids] or ["> –"]
+        lines += [f"> <@{u}>{flag(u)}" for u in ids] or ["> –"]
         fields.append((f"{p['emoji'] or '🗓️'} {p['name']}", "\n".join(lines)[:1024], True))
         if len(fields) % 3 == 2:                     # two columns: a blank third field after every pair
             fields.append(("​", "​", True))
@@ -150,5 +154,7 @@ def render(cfg, day, pods, players, now_ts, role_ids=None, icon=lambda fmt: None
         fields.pop()
     fields.append(("​", f"▪️ A pod's thread opens at **{cfg.thread_at} players**\n"
                              f"▪️ The Draftmancer link goes in the thread **{cfg.lobby_minutes} minutes before** the start\n"
-                             f"◈ Sign up for every pod you would play; click a pod again to leave it", False))
+                             f"◈ Sign up for every pod you would play; click a pod again to leave it"
+                             + ("\n⚠️ No Arena ID linked yet: press **🔗 Link Arena ID** so opponents can find you"
+                                if unlinked else ""), False))
     return {"title": f"🚀 Daily Pod Launcher · {day:%a %d %b}", "description": desc, "fields": fields}

@@ -12,6 +12,7 @@ import asyncio
 import logging
 import os
 import random
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -87,7 +88,7 @@ class PodBot(discord.Client):
         return self.set_codes.get(fmt.strip().lower(), "")
 
     async def setup_hook(self):
-        self.add_dynamic_items(PodButton, LeaveButton, NotifyButton, StartButton, ReportButton, ColourSelect, HostButton)
+        self.add_dynamic_items(PodButton, LeaveButton, NotifyButton, StartButton, ReportButton, ColourSelect, HostButton, LinkButton)
         self.tick.start()
         self.publisher.start()
         asyncio.create_task(self.load_sets())
@@ -221,7 +222,8 @@ class PodBot(discord.Client):
         pods = self.store.pods(launcher["id"])
         players = {p["id"]: self.store.players(p["id"]) for p in pods}
         day = datetime.strptime(launcher["day"], "%Y-%m-%d").date()
-        r = render(self.cfg, day, pods, players, time.time(), self.roles(guild), self.icon)
+        linked = {u for u, p in self.store.profiles().items() if p["arena"]}
+        r = render(self.cfg, day, pods, players, time.time(), self.roles(guild), self.icon, linked)
         e = discord.Embed(title=r["title"], description=r["description"], colour=discord.Colour.green())
         for name, value, inline in r["fields"]:
             e.add_field(name=name, value=value, inline=inline)
@@ -235,6 +237,7 @@ class PodBot(discord.Client):
         if not open_pods:
             return None
         v.add_item(LeaveButton())
+        v.add_item(LinkButton())
         if self.cfg.guide_url:
             v.add_item(discord.ui.Button(label="Guide", emoji="📖", url=self.cfg.guide_url, row=4))
         v.add_item(NotifyButton())
@@ -313,11 +316,33 @@ class PodBot(discord.Client):
         else:
             if self.cfg.max_players and len(self.store.players(pod_id)) >= self.cfg.max_players:
                 return await interaction.response.send_message(f"**{pod['name']}** is full.", ephemeral=True)
+            if self.cfg.require_arena and not self.linked(uid):     # link first; the form signs them up after
+                return await interaction.response.send_modal(LinkModal(self, uid, join=pod_id))
             self.store.join(pod_id, uid)
             note, joined = f"You're in **{pod['name']}** (<t:{pod['start_ts']}:t>). Click it again to leave.", True
         await self.refresh(pod["launcher_id"], interaction)
-        await interaction.followup.send(note, ephemeral=True)
+        if self.linked(uid):
+            await interaction.followup.send(note, ephemeral=True)
+        else:                                       # signed up (or left) without an Arena ID: ask for it
+            await interaction.followup.send(note + "\n\n" + LINK_WHY, view=link_view(), ephemeral=True)
         await self.changed(self.store.pod(pod_id), interaction.user, joined)
+
+    def linked(self, uid):
+        p = self.store.profile(uid)
+        return bool(p and p["arena"])
+
+    async def join_after_link(self, interaction, pod_id):
+        """Sign someone up once the link form is in (the form opened instead of signing them up)."""
+        pod = self.store.pod(pod_id)
+        if pod is None or pod["closed"]:
+            return "That pod has already started."
+        if self.cfg.max_players and len(self.store.players(pod_id)) >= self.cfg.max_players:
+            return f"**{pod['name']}** is full."
+        if self.store.join(pod_id, interaction.user.id):
+            self.mark()
+            await self.refresh(pod["launcher_id"])
+            await self.changed(self.store.pod(pod_id), interaction.user, True)
+        return f"You're in **{pod['name']}** (<t:{pod['start_ts']}:t>). Click it again to leave."
 
     # ---- the clock ---------------------------------------------------------------------------------------------
     @tasks.loop(seconds=30)
@@ -378,10 +403,10 @@ class PodBot(discord.Client):
             e = discord.Embed(title="🔔 Pod draft lobby open", colour=discord.Colour.green(), description=(
                 f"✅ You signed up for **{pod['name']}** ({pod['fmt']}), starting <t:{pod['start_ts']}:R>.\n\n"
                 f"➡️ **[Open this Draftmancer link]({draftmancer_link(pod['session'], nm)})** to join the draft"
-                + (f" as **{nm}**" if nm else "") + f"\n\nThe pod's thread: {thread.jump_url}"))
-            e.set_footer(text="Set your Arena ID with /profile so opponents can find you. "
-                              "Turn these DMs off with /profile dms:False.")
-            await self.dm(u, embed=e)
+                + (f" as **{nm}**" if nm else "") + f"\n\nThe pod's thread: {thread.jump_url}"
+                + ("" if self.linked(u) else "\n\n" + LINK_WHY)))
+            e.set_footer(text="Turn these DMs off with /profile dms:False.")
+            await self.dm(u, embed=e, **({} if self.linked(u) else {"view": link_view()}))
 
     # ---- the event: pairings and results ------------------------------------------------------------------------
     async def thread_of(self, pod):
@@ -480,6 +505,9 @@ class PodBot(discord.Client):
                 if r == 1:
                     v.add_item(ColourSelect(pod["id"]))
                     text += "\n\nWhat colours is your deck? Pick them below for the site."
+                if not self.linked(me):
+                    v.add_item(LinkButton())
+                    text += "\n\n⚠️ Your opponents can't see your Arena ID yet: press **🔗 Link Arena ID**."
                 await self.dm(me, embed=discord.Embed(title=f"{pod['name']} · Round {r} of {total}",
                                                       description=text, colour=discord.Colour.blurple()), view=v)
 
@@ -487,13 +515,16 @@ class PodBot(discord.Client):
         p = self.store.profile(uid)
         return f" `{p['arena']}`" if p and p["arena"] else ""
 
+    def arena_or_flag(self, uid):
+        return self.arena(uid) or " ⚠️ *no Arena ID*"
+
     def round_embed(self, pod, r):
         lines = []
         for m in self.store.matches(pod["id"], r):
             if m["b"] is None:
                 lines.append(f"🛌 <@{m['a']}> has a bye")
             elif m["a_wins"] is None:
-                lines.append(f"⚔️ <@{m['a']}>{self.arena(m['a'])} vs <@{m['b']}>{self.arena(m['b'])}")
+                lines.append(f"⚔️ <@{m['a']}>{self.arena_or_flag(m['a'])} vs <@{m['b']}>{self.arena_or_flag(m['b'])}")
             else:
                 lines.append(f"✅ <@{m['a']}> **{m['a_wins']}–{m['b_wins']}** <@{m['b']}>")
         total = self.total_rounds(pod)
@@ -778,6 +809,72 @@ class NotifyButton(discord.ui.DynamicItem[discord.ui.Button], template=r"pod:not
         await interaction.response.send_message(msg, ephemeral=True)
 
 
+LINK_WHY = ("⚠️ **Link your Arena ID.** It's required for pods: your opponents need it to challenge you on Arena, and "
+            "the bot uses it to sign you into Draftmancer, so your picks and deck match you on the site. Press "
+            "**🔗 Link Arena ID** (it's on the launcher too).")
+ARENA_ID = re.compile(r"^[^#]{1,40}#\d{4,6}$")
+
+
+def link_view():
+    v = discord.ui.View(timeout=None)
+    v.add_item(LinkButton())
+    return v
+
+
+class LinkModal(discord.ui.Modal, title="Link your Arena ID"):
+    """Arena ID (required, Name#12345) and Draftmancer name (optional). From a pod button it signs them up after."""
+    arena = discord.ui.TextInput(label="Arena ID: Arena > Profile, top left", placeholder="Name#12345",
+                                 min_length=3, max_length=46)
+    draftmancer = discord.ui.TextInput(label="Draftmancer name, if it isn't your Arena ID", required=False,
+                                       max_length=40, placeholder="Leave empty to use your Arena ID")
+
+    def __init__(self, bot, user_id, join=None):
+        super().__init__(timeout=600)
+        self.bot, self.join = bot, join
+        p = bot.store.profile(user_id)                # show what's saved, to correct it
+        if p and p["arena"]:
+            self.arena.default = p["arena"]
+        if p and p["draftmancer"]:
+            self.draftmancer.default = p["draftmancer"]
+
+    async def on_submit(self, interaction):
+        bot, arena = self.bot, self.arena.value.strip().replace(" #", "#")
+        bot.seen(interaction.user)
+        if not ARENA_ID.match(arena):
+            return await interaction.response.send_message(
+                f"**{arena}** doesn't look like an Arena ID. It's your name, a #, and a number, like **Name#12345**: "
+                f"in Arena, it's at the top left of your Profile. Press the button to try again.",
+                view=link_view(), ephemeral=True)
+        fields = {"arena": arena[:46]}
+        if self.draftmancer.value.strip():
+            fields["draftmancer"] = self.draftmancer.value.strip()[:40]
+        bot.store.set_profile(interaction.user.id, **fields)
+        bot.mark()
+        note = f"🔗 Linked: **{arena}**" + (f" · Draftmancer **{fields['draftmancer']}**" if "draftmancer" in fields else "")
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        if self.join:
+            note += "\n" + await bot.join_after_link(interaction, self.join)
+        for launcher in bot.store.open_launchers():          # clear their ⚠️ on the launcher
+            if any(interaction.user.id in bot.store.players(p["id"]) for p in bot.store.pods(launcher["id"])):
+                await bot.refresh(launcher["id"])
+        await interaction.followup.send(note, ephemeral=True)
+
+
+class LinkButton(discord.ui.DynamicItem[discord.ui.Button], template=r"pr:link"):
+    """On the launcher (and in DMs to players without one): opens the Arena ID form."""
+
+    def __init__(self):
+        super().__init__(discord.ui.Button(label="Link Arena ID", emoji="🔗", style=discord.ButtonStyle.secondary,
+                                           custom_id="pr:link", row=4))
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls()
+
+    async def callback(self, interaction):
+        await interaction.response.send_modal(LinkModal(interaction.client, interaction.user.id))
+
+
 class HostButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ev:host:(?P<pod>\d+)"):
     """Under the lobby message: whoever opened the Draftmancer table says so, and gets the log DM after the draft."""
 
@@ -909,7 +1006,7 @@ class ColourSelect(discord.ui.DynamicItem[discord.ui.Select], template=r"ev:col:
         await interaction.response.send_message(f"Deck colours saved: **{dict(COLOURS)[c]} ({c})**.", ephemeral=True)
 
 
-HELP = """**Signing up.** Press a pod's button on the daily launcher (again to leave; **Leave** leaves them all). A pod's thread opens at {thread_at} players, and {lobby} minutes before the start the bot posts the Draftmancer link there and DMs everyone their own link.
+HELP = """**Signing up.** Press a pod's button on the daily launcher (again to leave; **Leave** leaves them all). The first time, it asks for your Arena ID (required: opponents need it, and Draftmancer joins under it); **🔗 Link Arena ID** changes it, and a ⚠️ marks anyone without one. A pod's thread opens at {thread_at} players, and {lobby} minutes before the start the bot posts the Draftmancer link there and DMs everyone their own link.
 **Drafting.** The first one into Draftmancer is the host: pick the format and start. Build your deck in Draftmancer, then **Export** it to Arena.
 **Matches.** When decks are built, press **Start matches** (or `/pod start` in the thread). The bot DMs your opponent and their Arena ID each round. Challenge them on Arena (Limited Tournament Match, best of three), then press your match's button and pick the score. The next round starts when every match is in; after round {rounds} the standings go up.
 **After the draft.** Hosts press **I'm hosting** under the lobby message; when matches start the bot DMs them how to save the draft (Draftmancer **Game Logs > Download**, then drop the file into the DM, or `/pod log` in the thread), so picks and decks go on the site.
@@ -1156,7 +1253,11 @@ async def profile_command(interaction: discord.Interaction, arena: str = None, d
                           name: str = None, dms: bool = None):
     bot = interaction.client
     bot.seen(interaction.user)
-    fields = {k: v.strip()[:40] for k, v in (("arena", arena), ("draftmancer", draftmancer), ("site_name", name)) if v}
+    if arena and not ARENA_ID.match(arena.strip()):
+        return await interaction.response.send_message(
+            f"**{arena}** doesn't look like an Arena ID: it's your name, a #, and a number, like **Name#12345** "
+            f"(top left of your Profile in Arena).", ephemeral=True)
+    fields = {k: v.strip()[:46] for k, v in (("arena", arena), ("draftmancer", draftmancer), ("site_name", name)) if v}
     if dms is not None:
         fields["dms"] = int(dms)
     if fields:
