@@ -62,7 +62,8 @@ class Resp:
 def interaction(uid):
     async def follow(text, **_):
         sent.append(("ephemeral", text))
-    user = NS(id=uid, mention=f"<@{uid}>", guild_permissions=NS(manage_guild=False), roles=[])
+    user = NS(id=uid, mention=f"<@{uid}>", display_name=f"P{uid}", name=f"p{uid}",
+              guild_permissions=NS(manage_guild=False), roles=[])
     return NS(user=user, response=Resp(), followup=NS(send=follow), command=None)
 
 
@@ -83,6 +84,7 @@ async def main():
     B.now = lambda: clock[0]
     b = B.PodBot.__new__(B.PodBot)                 # no network: skip discord.Client's own setup
     b.cfg, b.store = cfg, Store(tmp / "t.db")
+    b.locks, b.dirty, b.summaries, b.set_codes = {}, set(), {}, {}
     ch = Chan(1, "pod-draft-coordination")
     chans = {1: ch}
     b.get_channel = lambda i: chans.get(i) or THREADS.get(i)

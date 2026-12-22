@@ -7,7 +7,9 @@ thread_at = 5            # a pod's thread opens once this many players have sign
 max_players = 0          # most players per pod; 0 = no limit (Draftmancer takes up to 16)
 lobby_minutes = 10       # the Draftmancer link goes in the thread this long before the start
 queue_role = "Pod Draft Queue"   # mentioned by each daily post; the Notifications button gives or removes it
-guide_url = "https://williamdee1.github.io/pod-launcher-bot/"   # the Guide button (docs/index.html on GitHub Pages)
+guide_url = "https://williamdee1.github.io/pod-launcher-bot/guide.html"   # the Guide button (docs/guide.html)
+site_url = "https://williamdee1.github.io/pod-launcher-bot/"             # the pods site (docs/index.html)
+rounds = 3               # Swiss rounds per pod (team drafts play each opponent on the other team once)
 organiser_role = ""      # who can change the schedule and other people's pods: "" = everyone, or a role name
                          # like "Pod Organiser" (server admins always can)
 

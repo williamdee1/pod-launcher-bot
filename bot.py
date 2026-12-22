@@ -1,12 +1,17 @@
 """Pod Launcher: a Discord bot that posts a daily launcher for Draftmancer pods, takes sign-ups with buttons, opens a
-thread for each pod once enough players join, and posts a Draftmancer link there just before the start.
+thread for each pod once enough players join, and posts a Draftmancer link there just before the start. After the
+draft it runs the matches (Swiss or team pairings, results by button), takes the Draftmancer log, and publishes
+everything to the group's site on GitHub Pages.
 
-  python bot.py        (the token comes from the POD_BOT_TOKEN environment variable or token.txt next to this file)
+  python bot.py        (the token comes from the POD_BOT_TOKEN environment variable or token.txt next to this file;
+                        GITHUB_TOKEN and GITHUB_REPO turn on the site)
 
 Run /pod here in your coordination channel once; see README.md.
 """
+import asyncio
 import logging
 import os
+import random
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -16,7 +21,10 @@ import discord
 from discord import app_commands
 from discord.ext import tasks
 
+import draftlog
 import icons
+import publish
+import tournament
 from launcher import (PodPlan, draftmancer_link, launcher_day, load_config, next_start, normalise_days, parse_hhmm,
                       planned_start, render, session_name)
 from store import Store
@@ -41,7 +49,13 @@ class PodBot(discord.Client):
         self.tree = app_commands.CommandTree(self)
         self.tree.add_command(PodCommands(self))
         self.tree.add_command(ScheduleCommands(self))
+        self.tree.add_command(profile_command)
         self.icons = {}            # format (lower case) -> set icon emoji, "" when the format has none
+        self.set_codes = {}        # format (lower case) -> Scryfall set code ("fra")
+        self.locks = {}            # pod id -> lock, so two reports can't both pair the next round
+        self.dirty, self.summaries, self.site_ready = {"index"}, {}, False
+        token, repo = os.environ.get("GITHUB_TOKEN"), os.environ.get("GITHUB_REPO")
+        self.github = publish.GitHub(token, repo, os.environ.get("GITHUB_BRANCH", "gh-pages")) if token and repo else None
 
     async def ensure_icons(self, formats):
         """Give each format its set's symbol as an application emoji (made once, reused after restarts)."""
@@ -57,6 +71,7 @@ class PodBot(discord.Client):
                         self.icons[f] = ""
                         continue
                     code, png = got
+                    self.set_codes[f] = code
                     name = f"set_{code}"
                     if name not in mine:
                         mine[name] = await self.create_application_emoji(name=name, image=png)
@@ -68,9 +83,38 @@ class PodBot(discord.Client):
         got = self.icons.get(fmt.strip().lower())
         return got or ("🧊" if "cube" in fmt.lower() else None)
 
+    def set_code(self, fmt):
+        return self.set_codes.get(fmt.strip().lower(), "")
+
     async def setup_hook(self):
-        self.add_dynamic_items(PodButton, LeaveButton, NotifyButton)
+        self.add_dynamic_items(PodButton, LeaveButton, NotifyButton, StartButton, ReportButton)
         self.tick.start()
+        self.publisher.start()
+
+    def seen(self, user):
+        """Keep each person's display name for pairings and the site."""
+        self.store.seen(user.id, getattr(user, "display_name", None) or user.name)
+
+    def name(self, uid):
+        p = self.store.profile(uid)
+        return (p and (p["site_name"] or p["display"])) or "Player"
+
+    def is_organiser(self, member):
+        """Organisers proper: Manage Server, or the organiser role when one is set (results and other people's
+        events need this even when organiser_role is empty and everyone can edit the schedule)."""
+        role = self.cfg.organiser_role
+        return member.guild_permissions.manage_guild or bool(role and any(r.name == role for r in member.roles))
+
+    def mark(self, pod_id=None):
+        """Something changed: republish the index (and this pod's page) on the next publish."""
+        self.dirty.add("index")
+        if pod_id is not None:
+            self.dirty.add(pod_id)
+            self.summaries.pop(pod_id, None)
+
+    def site_link(self, pod):
+        url = self.cfg.site_url.rstrip("/")
+        return f"{url}/#pod-{pod['slug']}" if url and pod["slug"] else ""
 
     async def on_ready(self):
         for g in self.guilds:                      # guild commands show up at once (global ones can take an hour)
@@ -200,6 +244,8 @@ class PodBot(discord.Client):
         if pod is None or pod["closed"]:
             return await interaction.response.send_message("That pod has already started.", ephemeral=True)
         uid = interaction.user.id
+        self.seen(interaction.user)
+        self.mark()
         if uid in self.store.players(pod_id):
             self.store.leave(pod_id, uid)
             note, joined = f"You've left **{pod['name']}**.", False
@@ -245,6 +291,7 @@ class PodBot(discord.Client):
                         await th.send(f"⏹️ Only {n} signed up, short of {self.cfg.thread_at}, so this pod won't run.")
                 if not p["closed"] and t.timestamp() >= p["start_ts"]:
                     self.store.update_pod(p["id"], closed=1)
+                    self.mark(p["id"])
                     dirty = True
             if dirty:
                 await self.refresh(launcher["id"])
@@ -254,11 +301,227 @@ class PodBot(discord.Client):
     async def lobby(self, pod):
         thread = self.get_channel(pod["thread_id"]) or await self.fetch_channel(pod["thread_id"])
         players = self.store.players(pod["id"])
+        view = discord.ui.View(timeout=None)
+        view.add_item(StartButton(pod["id"]))
         await thread.send(f"🟢 **{pod['name']}** starts <t:{pod['start_ts']}:R>. Draftmancer lobby: "
                           f"{draftmancer_link(pod['session'])}\nThe first one in is the host: set the format to "
                           f"**{pod['fmt']}** in the session settings, then start once everyone is in "
-                          f"({len(players)} signed up).\n" + " ".join(f"<@{u}>" for u in players),
-                          allowed_mentions=discord.AllowedMentions(users=True))
+                          f"({len(players)} signed up).\nWhen the draft is over and decks are built, press **Start "
+                          f"matches** for round 1 pairings. Host: please download the draft log (Game Logs > "
+                          f"Download) and attach it here with `/pod log`, so it goes on the site.\n"
+                          + " ".join(f"<@{u}>" for u in players),
+                          view=view, allowed_mentions=discord.AllowedMentions(users=True))
+
+    # ---- the event: pairings and results ------------------------------------------------------------------------
+    async def thread_of(self, pod):
+        if not pod["thread_id"]:
+            return None
+        th = self.get_channel(pod["thread_id"])
+        if th is None:
+            try:
+                th = await self.fetch_channel(pod["thread_id"])
+            except discord.HTTPException:
+                return None
+        return th
+
+    def seats_from_log(self, pod, players):
+        """{user: Draftmancer seat} when the pod's log is in and names match."""
+        raw = self.store.log(pod["id"])
+        if not raw:
+            return {}
+        try:
+            lg = draftlog.parse(raw)
+        except ValueError:
+            return {}
+        found, _ = draftlog.match_players(lg, players, self.store.profiles())
+        seat = {pl["draftmancer"]: pl["seat"] for pl in lg["players"]}
+        return {uid: seat[n] for n, uid in found.items()}
+
+    def total_rounds(self, pod):
+        ents = [e for e in self.store.entrants(pod["id"])]
+        if pod["pairing"] == "team":
+            return min(self.cfg.rounds, max(1, len(ents) // 2))
+        return 1 if len(ents) <= 2 else self.cfg.rounds
+
+    async def start_event(self, interaction, pod, kind):
+        """Take the players who signed up (minus anyone dropped), seat them, and pair round 1."""
+        if pod["stage"]:
+            return await interaction.response.send_message("Matches have already started for this pod.",
+                                                           ephemeral=True)
+        players = self.store.players(pod["id"])
+        if len(players) < 2:
+            return await interaction.response.send_message("Fewer than 2 players are signed up.", ephemeral=True)
+        await interaction.response.send_message(f"Starting **{pod['name']}** ({'team draft' if kind == 'team' else 'Swiss'}).",
+                                                ephemeral=True)
+        seats = self.seats_from_log(pod, players)
+        order = sorted(players, key=lambda u: seats.get(u, 99))
+        teams = tournament.teams_from_seats(order, seats) if kind == "team" else None
+        for i, uid in enumerate(order):
+            team = None if teams is None else (0 if uid in teams[0] else 1)
+            self.store.add_entrant(pod["id"], uid, seats.get(uid, i), team)
+        self.store.update_pod(pod["id"], stage="playing", pairing=kind, round=0)
+        self.mark(pod["id"])
+        await self.pair_next(self.store.pod(pod["id"]))
+
+    async def pair_next(self, pod):
+        r = pod["round"] + 1
+        ents = self.store.entrants(pod["id"])
+        active = [e["user_id"] for e in ents if not e["dropped"]]
+        done = [dict(m) for m in self.store.matches(pod["id"])]
+        if pod["pairing"] == "team":
+            a = [e["user_id"] for e in ents if e["team"] == 0 and not e["dropped"]]
+            b = [e["user_id"] for e in ents if e["team"] == 1 and not e["dropped"]]
+            pairs = tournament.team_round(a, b, r)
+        else:
+            seats = {e["user_id"]: e["seat"] for e in ents if e["seat"] is not None}
+            pairs = tournament.swiss(active, done, r, seats if r == 1 else None, random.Random(pod["id"] * 100 + r))
+        for x, y in pairs:
+            self.store.add_match(pod["id"], r, x, y, *((2, 0) if y is None else (None, None)))
+        self.store.update_pod(pod["id"], round=r)
+        pod = self.store.pod(pod["id"])
+        th = await self.thread_of(pod)
+        if th is not None:
+            ms = self.store.matches(pod["id"], r)
+            msg = await th.send(" ".join(f"<@{u}>" for m in ms for u in (m["a"], m["b"]) if u),
+                                embed=self.round_embed(pod, r), view=self.round_view(pod, r),
+                                allowed_mentions=discord.AllowedMentions(users=True))
+            self.store.set_round_message(pod["id"], r, msg.id)
+        self.mark(pod["id"])
+
+    def arena(self, uid):
+        p = self.store.profile(uid)
+        return f" `{p['arena']}`" if p and p["arena"] else ""
+
+    def round_embed(self, pod, r):
+        lines = []
+        for m in self.store.matches(pod["id"], r):
+            if m["b"] is None:
+                lines.append(f"🛌 <@{m['a']}> has a bye")
+            elif m["a_wins"] is None:
+                lines.append(f"⚔️ <@{m['a']}>{self.arena(m['a'])} vs <@{m['b']}>{self.arena(m['b'])}")
+            else:
+                lines.append(f"✅ <@{m['a']}> **{m['a_wins']}–{m['b_wins']}** <@{m['b']}>")
+        total = self.total_rounds(pod)
+        e = discord.Embed(title=f"Round {r} of {total} · {pod['name']}", description="\n".join(lines),
+                          colour=discord.Colour.blurple())
+        e.set_footer(text="Challenge your opponent on Arena (Limited Tournament Match, best of three), then press "
+                          "your match below to report it.")
+        return e
+
+    def round_view(self, pod, r):
+        v = discord.ui.View(timeout=None)
+        for m in self.store.matches(pod["id"], r):
+            if m["b"] is not None:
+                v.add_item(ReportButton(m["id"], self.match_label(m), m["a_wins"] is not None))
+        return v
+
+    def match_label(self, m):
+        a, b = self.name(m["a"])[:30], self.name(m["b"])[:30]
+        return f"{a} vs {b}" if m["a_wins"] is None else f"{a} {m['a_wins']}–{m['b_wins']} {b}"
+
+    async def record(self, interaction, match_id, aw, bw):
+        """A result: save it, update the round's message, and pair the next round once every match is in."""
+        m = self.store.match(match_id)
+        pod = self.store.pod(m["pod_id"])
+        lock = self.locks.setdefault(pod["id"], asyncio.Lock())
+        async with lock:
+            if pod["stage"] == "playing" and m["round"] < pod["round"] and not self.is_organiser(interaction.user):
+                return await interaction.response.edit_message(
+                    content="That round is over; ask an organiser to correct it.", view=None)
+            self.store.report(match_id, aw, bw, interaction.user.id)
+            m = self.store.match(match_id)
+            await interaction.response.edit_message(content=f"Saved: {self.match_label(m)}.", view=None)
+            th = await self.thread_of(pod)
+            if th is not None:
+                mid = self.store.round_message(pod["id"], m["round"])
+                if mid:
+                    await th.get_partial_message(mid).edit(embed=self.round_embed(pod, m["round"]),
+                                                           view=self.round_view(pod, m["round"]))
+                await th.send(f"📝 {self.match_label(m)} (reported by {interaction.user.mention})",
+                              allowed_mentions=discord.AllowedMentions.none())
+            self.mark(pod["id"])
+            pod = self.store.pod(pod["id"])
+            current = self.store.matches(pod["id"], pod["round"])
+            if pod["stage"] == "playing" and all(x["a_wins"] is not None for x in current):
+                if pod["round"] < self.total_rounds(pod):
+                    await self.pair_next(pod)
+                else:
+                    await self.finish(pod)
+            elif pod["stage"] == "finished":
+                await self.post_standings(pod, final=True, edit_only=True)
+
+    def standings_embed(self, pod, final):
+        ents = self.store.entrants(pod["id"])
+        ms = [dict(m) for m in self.store.matches(pod["id"])]
+        rows = tournament.standings([e["user_id"] for e in ents], ms)
+        medal = {1: "🥇", 2: "🥈", 3: "🥉"}
+        lines = [f"{medal.get(x['place'], f'{x['place']}.')} <@{x['player']}> **{x['mw']}–{x['ml']}"
+                 f"{'–' + str(x['md']) if x['md'] else ''}** ({x['gw']}–{x['gl']} games)" for x in rows]
+        if pod["pairing"] == "team":
+            a = [e["user_id"] for e in ents if e["team"] == 0]
+            b = [e["user_id"] for e in ents if e["team"] == 1]
+            sa, sb = tournament.team_score(a, b, ms)
+            lines.insert(0, f"**Team {' '.join(f'<@{u}>' for u in a)} {sa}–{sb} Team {' '.join(f'<@{u}>' for u in b)}**\n")
+        e = discord.Embed(title=f"{'🏆 Final standings' if final else 'Standings'} · {pod['name']}",
+                          description="\n".join(lines), colour=discord.Colour.gold())
+        link = self.site_link(pod)
+        if link:
+            e.add_field(name="​", value=f"[Decks, picks and results on the site]({link})", inline=False)
+        return e
+
+    async def finish(self, pod):
+        self.store.update_pod(pod["id"], stage="finished")
+        pod = self.store.pod(pod["id"])
+        self.mark(pod["id"])
+        await self.post_standings(pod, final=True)
+
+    async def post_standings(self, pod, final, edit_only=False):
+        th = await self.thread_of(pod)
+        if th is None:
+            return
+        mid = self.store.get(f"standings:{pod['id']}")
+        if mid:
+            try:
+                return await th.get_partial_message(int(mid)).edit(embed=self.standings_embed(pod, final))
+            except discord.HTTPException:
+                pass
+        if edit_only:
+            return
+        msg = await th.send(embed=self.standings_embed(pod, final))
+        self.store.set(f"standings:{pod['id']}", msg.id)
+        ents = self.store.entrants(pod["id"])
+        rows = tournament.standings([e["user_id"] for e in ents], [dict(m) for m in self.store.matches(pod["id"])])
+        ch = self.channel()
+        if ch is not None and rows and pod["pairing"] != "team":
+            w = rows[0]
+            await ch.send(f"🏆 <@{w['player']}> won **{pod['name']}** ({pod['fmt']}) {w['mw']}–{w['ml']}. "
+                          f"Standings in {th.mention}.", allowed_mentions=discord.AllowedMentions.none())
+
+    # ---- the site --------------------------------------------------------------------------------------------------
+    @tasks.loop(seconds=60)
+    async def publisher(self):
+        if self.github is None or (self.site_ready and not self.dirty):
+            return
+        todo, self.dirty = self.dirty, set()
+        try:
+            full = not self.site_ready
+            files = publish.site_data(self.store, self.cfg, self.set_code,
+                                      only=None if full else {x for x in todo if x != "index"}, cache=self.summaries)
+            if full:
+                files.update(publish.site_files(HERE / "docs"))
+            sha = await self.github.commit(files, "Update pods" if not full else "Publish the site")
+            self.site_ready = True
+            if sha:
+                log.info("published %d files (%s)", len(files), sha[:7])
+        except Exception:
+            self.dirty |= todo
+            log.exception("publishing the site failed")
+
+    @publisher.before_loop
+    async def _wait_publish(self):
+        await self.wait_until_ready()
+        # icons first, so pod pages get their set codes
+        await self.ensure_icons({p["fmt"] for p in self.store.all_pods()} | {p.format for p in self.plans()})
 
 
 # ---- buttons (dynamic items keep working after a restart) -----------------------------------------------------
@@ -328,6 +591,83 @@ class NotifyButton(discord.ui.DynamicItem[discord.ui.Button], template=r"pod:not
         await interaction.response.send_message(msg, ephemeral=True)
 
 
+class StartButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ev:start:(?P<pod>\d+)"):
+    """Under the lobby message: pairs round 1 once the draft is done (a player in the pod or an organiser)."""
+
+    def __init__(self, pod_id):
+        super().__init__(discord.ui.Button(label="Start matches", emoji="⚔️", style=discord.ButtonStyle.primary,
+                                           custom_id=f"ev:start:{pod_id}"))
+        self.pod_id = pod_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["pod"]))
+
+    async def callback(self, interaction):
+        await begin(interaction, self.pod_id)
+
+
+async def begin(interaction, pod_id):
+    bot = interaction.client
+    bot.seen(interaction.user)
+    pod = bot.store.pod(pod_id)
+    if pod is None:
+        return await interaction.response.send_message("That pod was cancelled.", ephemeral=True)
+    if interaction.user.id not in bot.store.players(pod_id) and not bot.is_organiser(interaction.user):
+        return await interaction.response.send_message("Only the pod's players (or an organiser) can start it.",
+                                                       ephemeral=True)
+    if pod["stage"]:
+        return await interaction.response.send_message("Matches have already started.", ephemeral=True)
+    n = len(bot.store.players(pod_id))
+    if n == 6:                                    # 6 players: Swiss or 3 v 3?
+        v = discord.ui.View(timeout=300)
+        for kind, label in (("swiss", "Swiss (3 rounds)"), ("team", "Team draft (3 v 3)")):
+            b = discord.ui.Button(label=label, style=discord.ButtonStyle.primary)
+
+            async def go(i, kind=kind):
+                await bot.start_event(i, bot.store.pod(pod_id), kind)
+            b.callback = go
+            v.add_item(b)
+        return await interaction.response.send_message("6 players: how do you want to play?", view=v, ephemeral=True)
+    await bot.start_event(interaction, pod, "swiss")
+
+
+class ReportButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ev:rep:(?P<m>\d+)"):
+    """One per match under the round's pairings. The two players (or an organiser) pick the result."""
+
+    def __init__(self, match_id, label="Report", reported=False):
+        super().__init__(discord.ui.Button(label=label[:80], custom_id=f"ev:rep:{match_id}",
+                                           style=discord.ButtonStyle.secondary if reported
+                                           else discord.ButtonStyle.success))
+        self.match_id = match_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["m"]))
+
+    async def callback(self, interaction):
+        bot = interaction.client
+        bot.seen(interaction.user)
+        m = bot.store.match(self.match_id)
+        if m is None:
+            return await interaction.response.send_message("That match no longer exists.", ephemeral=True)
+        if interaction.user.id not in (m["a"], m["b"]) and not bot.is_organiser(interaction.user):
+            return await interaction.response.send_message("Only the two players (or an organiser) can report this "
+                                                           "match.", ephemeral=True)
+        a, b = bot.name(m["a"])[:30], bot.name(m["b"])[:30]
+        v = discord.ui.View(timeout=300)
+        for label, aw, bw in ((f"{a} 2–0", 2, 0), (f"{a} 2–1", 2, 1), (f"{b} 2–1", 1, 2), (f"{b} 2–0", 0, 2),
+                              ("1–1 draw", 1, 1)):
+            btn = discord.ui.Button(label=label[:80], style=discord.ButtonStyle.secondary if aw == bw
+                                    else discord.ButtonStyle.primary)
+
+            async def save(i, aw=aw, bw=bw):
+                await bot.record(i, self.match_id, aw, bw)
+            btn.callback = save
+            v.add_item(btn)
+        await interaction.response.send_message(f"Result of **{a} vs {b}**:", view=v, ephemeral=True)
+
+
 # ---- slash commands ---------------------------------------------------------------------------------------------
 def _choices(names, current):
     return [app_commands.Choice(name=n, value=n) for n in sorted(set(names)) if current.lower() in n.lower()][:25]
@@ -336,6 +676,18 @@ def _choices(names, current):
 async def open_pod_choices(interaction, current: str):
     s = interaction.client.store
     return _choices([p["name"] for l in s.open_launchers() for p in s.pods(l["id"]) if not p["closed"]], current)
+
+
+async def recent_pod_choices(interaction, current: str):
+    """Pods from the last three days, newest first (value: the pod's id)."""
+    s, cutoff = interaction.client.store, time.time() - 3 * 86400
+    pods = [p for p in s.all_pods() if cutoff <= p["start_ts"] <= time.time() + 3600][::-1]
+    out = []
+    for p in pods:
+        label = f"{p['name']} · {datetime.fromtimestamp(p['start_ts'], interaction.client.cfg.tz):%a %d %b %H:%M}"
+        if current.lower() in label.lower():
+            out.append(app_commands.Choice(name=label[:100], value=str(p["id"])))
+    return out[:25]
 
 
 async def plan_choices(interaction, current: str):
@@ -468,6 +820,106 @@ class PodCommands(app_commands.Group):
             if thread:
                 await thread.send("❌ This pod was cancelled. " + " ".join(f"<@{u}>" for u in players),
                                   allowed_mentions=discord.AllowedMentions(users=True))
+
+    def thread_pod(self, interaction, pod_id=None):
+        """The pod a command is about: the given one (from autocomplete), else the thread it's used in."""
+        if pod_id and str(pod_id).isdigit():
+            return self.bot.store.pod(int(pod_id))
+        return self.bot.store.pod_by_thread(interaction.channel_id)
+
+    @app_commands.command(description="Pair round 1 once the draft is done (in the pod's thread)")
+    async def start(self, interaction: discord.Interaction):
+        pod = self.thread_pod(interaction)
+        if pod is None:
+            return await interaction.response.send_message("Use this in the pod's thread.", ephemeral=True)
+        await begin(interaction, pod["id"])
+
+    @app_commands.command(description="Attach the Draftmancer draft log so the picks and decks go on the site")
+    @app_commands.describe(file="the DraftLog_....txt from Draftmancer's Game Logs > Download",
+                           pod="which pod (leave empty in the pod's thread)")
+    @app_commands.autocomplete(pod=recent_pod_choices)
+    async def log(self, interaction: discord.Interaction, file: discord.Attachment, pod: str = None):
+        bot = self.bot
+        bot.seen(interaction.user)
+        p = self.thread_pod(interaction, pod)
+        if p is None:
+            return await interaction.response.send_message("Use this in the pod's thread, or pick the pod.",
+                                                           ephemeral=True)
+        if interaction.user.id not in bot.store.players(p["id"]) and not bot.is_organiser(interaction.user):
+            return await interaction.response.send_message("Only the pod's players (or an organiser) can add its log.",
+                                                           ephemeral=True)
+        if file.size > draftlog.MAX_BYTES:
+            return await interaction.response.send_message("That file is too big for a draft log.", ephemeral=True)
+        await interaction.response.defer(ephemeral=True)
+        raw = (await file.read()).decode("utf-8", "replace")
+        try:
+            lg = draftlog.parse(raw)
+        except ValueError as e:
+            return await interaction.followup.send(str(e), ephemeral=True)
+        bot.store.set_log(p["id"], raw, interaction.user.id)
+        players = [e["user_id"] for e in bot.store.entrants(p["id"])] or bot.store.players(p["id"])
+        found, missing = draftlog.match_players(lg, players, bot.store.profiles())
+        decks = sum(1 for pl in lg["players"] if pl["main"])
+        note = (f"Saved the draft log for **{p['name']}**: {len(lg['players'])} drafters, {decks} with a deck built "
+                f"in Draftmancer.")
+        if missing:
+            note += (f"\nI couldn't tell who these Draftmancer names are: {', '.join(missing)}. Each of them can run "
+                     f"`/profile draftmancer:<name>` and the site will pick it up.")
+        bot.mark(p["id"])
+        await interaction.followup.send(note, ephemeral=True)
+        th = await bot.thread_of(p)
+        if th is not None and th.id != interaction.channel_id:
+            await th.send(f"📜 {interaction.user.mention} added the draft log.",
+                          allowed_mentions=discord.AllowedMentions.none())
+        elif th is not None:
+            await th.send(f"📜 Draft log added by {interaction.user.mention}.",
+                          allowed_mentions=discord.AllowedMentions.none())
+
+    @app_commands.command(description="Drop out of this pod's matches (or drop a player, for organisers)")
+    @app_commands.describe(player="who drops (yourself if empty)")
+    async def drop(self, interaction: discord.Interaction, player: discord.Member = None):
+        bot = self.bot
+        p = self.thread_pod(interaction)
+        if p is None:
+            return await interaction.response.send_message("Use this in the pod's thread.", ephemeral=True)
+        who = player or interaction.user
+        if who.id != interaction.user.id and not bot.is_organiser(interaction.user):
+            return await interaction.response.send_message("Only organisers can drop someone else.", ephemeral=True)
+        if p["stage"] == "playing":
+            if not bot.store.drop(p["id"], who.id):
+                return await interaction.response.send_message(f"{who.display_name} isn't playing in this pod.",
+                                                               ephemeral=True)
+            note = "They won't be paired from the next round. Report their current match if it's still open."
+        elif not p["stage"]:
+            if not bot.store.leave(p["id"], who.id):
+                return await interaction.response.send_message(f"{who.display_name} isn't signed up.", ephemeral=True)
+            note = "They're off the list for this pod."
+        else:
+            return await interaction.response.send_message("This pod's matches are over.", ephemeral=True)
+        bot.mark(p["id"])
+        await interaction.response.send_message(f"🏳️ {who.mention} dropped. {note}",
+                                                allowed_mentions=discord.AllowedMentions.none())
+
+
+@app_commands.command(name="profile", description="Your Arena name (for pairings) and how you appear on the site")
+@app_commands.describe(arena="your Arena ID, like Name#12345 (shown to opponents in pairings, never on the site)",
+                       draftmancer="the name you use in Draftmancer, if it isn't your Discord or Arena name",
+                       name="the name to show on the site (your Discord name if empty)")
+async def profile_command(interaction: discord.Interaction, arena: str = None, draftmancer: str = None,
+                          name: str = None):
+    bot = interaction.client
+    bot.seen(interaction.user)
+    fields = {k: v.strip()[:40] for k, v in (("arena", arena), ("draftmancer", draftmancer), ("site_name", name)) if v}
+    if fields:
+        bot.store.set_profile(interaction.user.id, **fields)
+        bot.mark()
+        for pod in bot.store.all_pods():               # names on past pages too
+            if interaction.user.id in bot.store.players(pod["id"]) and pod["slug"]:
+                bot.mark(pod["id"])
+    p = bot.store.profile(interaction.user.id)
+    await interaction.response.send_message(
+        f"{'Saved. ' if fields else ''}Arena: **{p['arena'] or 'not set'}** · Draftmancer: "
+        f"**{p['draftmancer'] or 'not set'}** · On the site: **{p['site_name'] or p['display']}**", ephemeral=True)
 
 
 

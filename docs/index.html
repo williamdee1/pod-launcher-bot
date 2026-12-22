@@ -3,206 +3,297 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Pod Draft Guide</title>
-<meta name="description" content="How our Draftmancer pod drafts work: signing up on Discord, drafting, playing your matches on Arena.">
+<title>Pod Drafts</title>
+<meta name="description" content="Our Draftmancer pod drafts: upcoming pods, results, decks and pick-by-pick drafts.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Figtree:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Figtree:wght@400;500;600;700&display=swap">
 <style>
 :root {
-  --bg: #f6f4ef; --panel: #ffffff; --ink: #1d1f1c; --muted: #5d625a; --line: #e2ded4;
-  --accent: #1f7a45; --accent-ink: #ffffff; --accent-soft: #e3f1e8;
-  --discord: #313338; --discord-panel: #2b2d31; --discord-ink: #dbdee1; --discord-muted: #949ba4; --discord-btn: #248046;
+  --bg: #f6f4ef; --panel: #ffffff; --ink: #1d1f1c; --muted: #5d625a; --line: #e2ded4; --soft: #efece4;
+  --accent: #1f7a45; --accent-ink: #ffffff; --accent-soft: #e3f1e8; --gold: #b8860b; --win: #1f7a45; --loss: #b0413e;
+  --W: #f3eccb; --U: #a9cde8; --B: #b9b0ab; --R: #eba58e; --G: #a6d2a8; --pip-ink: #1d1f1c; --icon-filter: none;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #161815; --panel: #1f221e; --ink: #ecebe6; --muted: #a3a89f; --line: #30342e;
-          --accent: #4fbf7e; --accent-ink: #0d1f14; --accent-soft: #1d3326; color-scheme: dark; }
+  :root { --bg: #161815; --panel: #1f221e; --ink: #ecebe6; --muted: #a3a89f; --line: #30342e; --soft: #262a25;
+          --accent: #4fbf7e; --accent-ink: #0d1f14; --accent-soft: #1d3326; --gold: #e0b44c; --win: #4fbf7e; --loss: #e07a74;
+          --icon-filter: invert(1); color-scheme: dark; }
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 Figtree, system-ui, sans-serif; }
-a { color: var(--accent); }
-.wrap { max-width: 980px; margin: 0 auto; padding: 0 max(16px, env(safe-area-inset-left)) 64px; }
-header { padding: 56px 0 28px; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.55 Figtree, system-ui, sans-serif; }
+a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+.wrap { max-width: 1080px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+header.top { border-bottom: 1px solid var(--line); background: var(--bg); position: sticky; top: 0; z-index: 10; }
+header.top .wrap { display: flex; align-items: center; gap: 18px; padding-block: 12px; flex-wrap: wrap; }
+.brand { font-family: "Bricolage Grotesque", Figtree, sans-serif; font-weight: 700; font-size: 20px; color: var(--ink); }
+header.top nav { display: flex; gap: 4px; margin-left: auto; }
+header.top nav a { color: var(--ink); font-weight: 500; padding: 6px 12px; border-radius: 999px; }
+header.top nav a[aria-current="page"], header.top nav a:hover { background: var(--accent-soft); text-decoration: none; }
+main { padding-block: 28px 64px; }
+h1, h2, h3 { font-family: "Bricolage Grotesque", Figtree, sans-serif; line-height: 1.15; margin: 0; text-wrap: balance; }
+h1 { font-size: clamp(28px, 5vw, 40px); }
+h2 { font-size: 22px; margin: 32px 0 12px; }
 .eyebrow { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
-h1, h2, h3 { font-family: "Bricolage Grotesque", Figtree, system-ui, sans-serif; line-height: 1.15; text-wrap: balance; margin: 0; }
-h1 { font-size: clamp(34px, 6vw, 52px); margin-top: 6px; }
-.lede { color: var(--muted); max-width: 60ch; margin: 12px 0 0; font-size: 18px; }
-nav { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); }
-nav .wrap { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-top: 10px; padding-bottom: 10px; }
-nav a { white-space: nowrap; text-decoration: none; color: var(--ink); font-weight: 500; font-size: 14px; padding: 6px 12px; border-radius: 999px; }
-nav a:hover { background: var(--accent-soft); }
-section { padding-top: 48px; scroll-margin-top: 56px; }
-h2 { font-size: 30px; margin-bottom: 16px; }
-.cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; align-items: start; }
-@media (max-width: 760px) { .cols { grid-template-columns: minmax(0, 1fr); } }
-ul.ticks { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
-ul.ticks li { padding-left: 26px; position: relative; }
-ul.ticks li::before { content: ""; position: absolute; left: 4px; top: .62em; width: 10px; height: 10px; border-radius: 3px; background: var(--accent); }
-.steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
-@media (max-width: 760px) { .steps { grid-template-columns: minmax(0, 1fr); } }
-.step { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
-.step .n { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-weight: 700; margin-bottom: 10px; }
-.step h3 { font-size: 19px; margin-bottom: 8px; }
-.step ul { margin: 0; padding-left: 18px; color: var(--muted); }
-code, kbd { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .9em; background: var(--accent-soft); padding: 1px 6px; border-radius: 6px; }
-.note { margin-top: 18px; background: var(--accent-soft); border-radius: 12px; padding: 14px 16px; }
-/* a Discord-style mock, always in Discord's dark look */
-.discord { background: var(--discord); color: var(--discord-ink); border-radius: 12px; padding: 16px; font-size: 14px; line-height: 1.45; }
-.embed { background: var(--discord-panel); border-left: 4px solid var(--discord-btn); border-radius: 4px; padding: 12px 14px; }
-.embed .t { font-weight: 700; font-size: 16px; margin-bottom: 6px; color: #f2f3f5; }
-.embed .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
-.embed .f b { color: #f2f3f5; }
-.embed .ts { background: #3f4147; border-radius: 3px; padding: 0 3px; }
-.embed .q { border-left: 3px solid #4e5058; padding-left: 8px; color: var(--discord-muted); margin-top: 4px; }
-.btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.btn { background: var(--discord-btn); color: #fff; font-weight: 600; border-radius: 6px; padding: 7px 12px; font-size: 14px; }
-.sym { width: 18px; height: 18px; vertical-align: -4px; }
-.btn.grey { background: #4e5058; } .btn.blue { background: #5865f2; }
-.msg { margin-top: 10px; background: var(--discord-panel); border-radius: 8px; padding: 10px 12px; }
-.msg .who { color: #f2f3f5; font-weight: 600; }
-.cmds { display: grid; gap: 10px; }
-.cmd { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
-.cmd code { font-weight: 600; }
-.cmd p { margin: 6px 0 0; color: var(--muted); }
-details { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; }
-details + details { margin-top: 10px; }
-summary { cursor: pointer; font-weight: 600; }
-details p, details ul { color: var(--muted); margin: 8px 0 2px; }
-footer { margin-top: 56px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); padding-top: 16px; }
+.muted { color: var(--muted); }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; min-width: 0; }
+.card h3 { font-size: 18px; display: flex; gap: 8px; align-items: center; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.chip { background: var(--soft); border-radius: 999px; padding: 2px 10px; font-size: 13px; color: var(--ink); }
+a.chip:hover { background: var(--accent-soft); text-decoration: none; }
+.sym { width: 20px; height: 20px; filter: var(--icon-filter); flex: none; }
+.tablebox { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: 0; }
+td.r, th.r { text-align: right; }
+tbody tr:hover { background: var(--soft); }
+.pips { display: inline-flex; gap: 2px; vertical-align: -2px; }
+.pip { width: 14px; height: 14px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 9px; font-weight: 700; color: var(--pip-ink); border: 1px solid rgba(0,0,0,.25); }
+.pip.W { background: var(--W); } .pip.U { background: var(--U); } .pip.B { background: var(--B); } .pip.R { background: var(--R); } .pip.G { background: var(--G); }
+.win { color: var(--win); font-weight: 600; } .loss { color: var(--loss); }
+.trophy { color: var(--gold); }
+.headrow { display: flex; gap: 16px; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; }
+.rounds { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.match { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.match:last-child { border-bottom: 0; }
+.match .score { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.tabs button, .seg button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 999px; padding: 5px 12px; cursor: pointer; }
+.tabs button[aria-pressed="true"], .seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.seg { display: inline-flex; gap: 6px; }
+.deck { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; }
+.stack { flex: none; width: 120px; }
+.stack .lbl { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.stack .c { margin-top: -142px; } .stack .c:first-of-type { margin-top: 0; }
+.c { position: relative; width: 120px; aspect-ratio: 488 / 680; border-radius: 6px; overflow: hidden; background: var(--soft); border: 1px solid var(--line); display: block; max-width: 100%; }
+.c img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.c .nm { position: absolute; inset: 0; padding: 6px; font-size: 11px; line-height: 1.25; }
+.c:hover { z-index: 2; outline: 2px solid var(--accent); }
+.pack { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
+.pack .c { width: auto; }
+.pack .c.picked { outline: 3px solid var(--gold); outline-offset: 1px; }
+.pack .c.picked::after { content: "Picked"; position: absolute; left: 6px; top: 6px; background: var(--gold); color: #1d1f1c; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 4px; }
+.picknav { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+.picknav button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; padding: 5px 12px; cursor: pointer; }
+.picknav input { flex: 1 1 200px; accent-color: var(--accent); }
+.note { background: var(--accent-soft); border-radius: 12px; padding: 12px 16px; }
+.preview { position: fixed; z-index: 50; pointer-events: none; width: 250px; border-radius: 12px; box-shadow: 0 8px 30px rgba(0,0,0,.35); display: none; }
+.list { columns: 2 220px; column-gap: 24px; }
+.list div { break-inside: avoid; display: flex; gap: 8px; justify-content: space-between; padding: 2px 0; border-bottom: 1px dashed var(--line); }
+footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); padding-block: 16px; margin-top: 40px; }
 </style>
 </head>
 <body>
-<header class="wrap">
-  <span class="eyebrow">Pod drafts · Draftmancer + MTG Arena</span>
-  <h1>Pod Draft Guide</h1>
-  <p class="lede">We draft together on Draftmancer, then play our matches on Arena. Here's how to join a pod and what happens on the night.</p>
-</header>
-<nav aria-label="Sections"><div class="wrap">
-  <a href="#how">How to play</a><a href="#signup">Signing up</a><a href="#draft">Drafting</a><a href="#matches">Matches</a><a href="#etiquette">Etiquette</a><a href="#organisers">Organisers</a><a href="#faq">FAQ</a>
-</div></nav>
-<main class="wrap">
+<header class="top"><div class="wrap">
+  <a class="brand" href="#">Pod Drafts</a>
+  <nav aria-label="Site"><a href="#" data-r="home">Pods</a><a href="#leaderboard" data-r="leaderboard">Leaderboard</a><a href="guide.html">Guide</a></nav>
+</div></header>
+<main class="wrap" id="app"><p class="muted">Loading…</p></main>
+<div class="wrap"><footer>Results, decks and drafts from our Discord pods, published by the Pod Launcher bot. Card images and set symbols: Scryfall. Magic: The Gathering is © Wizards of the Coast; this is unofficial fan content.</footer></div>
+<img class="preview" id="preview" alt="">
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"})[c]);
+const cache = {};
+async function load(path) {
+  if (!cache[path]) cache[path] = fetch(path + "?v=" + Math.floor(Date.now() / 60000)).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
+  return cache[path];
+}
+const fmtDate = ts => new Date(ts * 1000).toLocaleDateString(undefined, {weekday: "short", day: "numeric", month: "short"});
+const fmtTime = ts => new Date(ts * 1000).toLocaleTimeString(undefined, {hour: "2-digit", minute: "2-digit"});
+const sym = code => code ? `<img class="sym" src="https://svgs.scryfall.io/sets/${esc(code.toLowerCase())}.svg" alt="" onerror="this.remove()">` : "";
+const pips = cols => cols ? `<span class="pips" title="${esc(cols)}">${[...cols].map(c => `<span class="pip ${c}">${c}</span>`).join("")}</span>` : "";
+const pct = x => Math.round(100 * x) + "%";
+let IDX = null;
+const who = uid => IDX?.people?.[uid] || (String(uid).startsWith("dm:") ? String(uid).slice(3) : "Player");
+const plink = uid => String(uid).startsWith("dm:") ? esc(who(uid)) : `<a href="#player-${esc(uid)}">${esc(who(uid))}</a>`;
+const rec = r => `${r[0]}–${r[1]}${r[2] ? "–" + r[2] : ""}`;
 
-<section id="how">
-  <h2>How to play</h2>
-  <div class="steps">
-    <div class="step"><span class="n">1</span><h3>Sign up on Discord</h3><ul>
-      <li>The bot posts the day's pods in the coordination channel every morning</li>
-      <li>Press a pod's button to join it</li>
-      <li>Its thread opens at 5 players</li></ul></div>
-    <div class="step"><span class="n">2</span><h3>Draft on Draftmancer</h3><ul>
-      <li>The link goes in the thread 10 minutes before the start</li>
-      <li>Use your Arena name in Draftmancer</li>
-      <li>Build, then press Export to copy the deck</li></ul></div>
-    <div class="step"><span class="n">3</span><h3>Play on Arena</h3><ul>
-      <li>Pairings come from the Draftmancer bracket</li>
-      <li>Challenge your opponent to a Limited Tournament Match</li>
-      <li>Report each result in the thread</li></ul></div>
-  </div>
-</section>
+function setNav(r) {
+  document.querySelectorAll("header nav a[data-r]").forEach(a => a.dataset.r === r ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+}
 
-<section id="signup">
-  <h2>Signing up</h2>
-  <div class="cols">
-    <ul class="ticks">
-      <li>Press a pod's button on the <b>Daily Pod Launcher</b> to sign up. Sign up for every pod you'd play.</li>
-      <li>Press the same button again to leave that pod, or <b>Leave</b> to leave all of them.</li>
-      <li>Times show in your own time zone. "in 5 hours" counts down to the start.</li>
-      <li>At <b>5 players</b> the bot opens a thread for the pod and pings everyone in it.</li>
-      <li>The start time is the deadline: after it, the pod closes to sign-ups.</li>
-      <li>Press <b>Notifications</b> to be pinged when each day's launcher goes up. Press it again to stop.</li>
-      <li>Want a pod at another time? Anyone can add one with <code>/pod add</code>.</li>
-    </ul>
-    <div class="discord" aria-label="Example launcher in Discord">
-      <div class="embed">
-        <div class="t">🚀 Daily Pod Launcher · Tue 22 Dec</div>
-        <div><b>Choose a time and format to draft</b><br><img class="sym" src="fra.png" alt=""> <b>Reality Fracture</b></div>
-        <div class="grid">
-          <div class="f"><b>🌅 Early Pod</b><br><span class="ts">Tuesday 22 December 2026 19:00</span> · <span class="ts">in 5 hours</span><br><b>Reality Fracture</b> (4)
-            <div class="q">Sam<br>Priya<br>Jordan<br>Alex</div></div>
-          <div class="f"><b>🌙 Late Pod</b><br><span class="ts">Tuesday 22 December 2026 21:30</span> · <span class="ts">in 7 hours</span><br><b>Reality Fracture</b> (2)
-            <div class="q">Robin<br>Kai</div></div>
-        </div>
-      </div>
-      <div class="btns"><span class="btn"><img class="sym" src="fra.png" alt=""> Early Pod</span><span class="btn"><img class="sym" src="fra.png" alt=""> Late Pod</span></div>
-      <div class="btns"><span class="btn grey">❌ Leave</span><span class="btn grey">📖 Guide</span><span class="btn blue">🔔 Notifications</span></div>
+async function route() {
+  const h = location.hash.slice(1);
+  window.scrollTo(0, 0);
+  try {
+    IDX = await load("data/index.json");
+  } catch (e) {
+    $("#app").innerHTML = `<h1>Pod Drafts</h1><p class="muted">No pods have been published yet.</p>`;
+    return;
+  }
+  if (h.startsWith("pod-")) { setNav(""); return podPage(h.slice(4)); }
+  if (h.startsWith("player-")) { setNav(""); return playerPage(h.slice(7)); }
+  if (h === "leaderboard") { setNav("leaderboard"); return leaderboard(); }
+  setNav("home"); home();
+}
+
+// ---- home: upcoming and past pods ----------------------------------------------------------------------------
+function home() {
+  const now = Date.now() / 1000;
+  const up = IDX.upcoming.filter(p => p.start > now - 3600).sort((a, b) => a.start - b.start);
+  const past = IDX.past;
+  $("#app").innerHTML = `
+    <span class="eyebrow">Draftmancer + MTG Arena</span><h1>Pod Drafts</h1>
+    <h2>Coming up</h2>
+    ${up.length ? `<div class="cards">${up.map(p => `<div class="card"><h3>${sym(p.set)}${esc(p.name)}</h3>
+        <div class="muted">${fmtDate(p.start)} at ${fmtTime(p.start)} · ${esc(p.fmt)}</div>
+        <div class="chips">${p.players.length ? p.players.map(u => `<a class="chip" href="#player-${esc(u)}">${esc(who(u))}</a>`).join("") : `<span class="muted">No one yet</span>`}</div>
+        <div class="muted" style="margin-top:8px;font-size:13px">${p.players.length} signed up · sign up on Discord</div></div>`).join("")}</div>`
+      : `<p class="muted">Nothing scheduled right now. Pods are posted on Discord each morning.</p>`}
+    <h2>Past pods</h2>
+    ${past.length ? `<div class="tablebox"><table><thead><tr><th>Date</th><th>Pod</th><th>Format</th><th class="r">Players</th><th>Winner</th></tr></thead><tbody>
+      ${past.map(p => `<tr><td>${fmtDate(p.start)}</td><td><a href="#pod-${esc(p.slug)}">${esc(p.name)}</a></td><td>${sym(p.set)} ${esc(p.fmt)}</td>
+        <td class="r">${p.players.length}</td>
+        <td>${p.winner ? `<span class="trophy">🏆</span> ${plink(p.winner)} ${pips(p.colours[p.winner])}` : p.team ? "Team draft" : p.stage === "playing" ? `<span class="muted">Playing now</span>` : `<span class="muted">–</span>`}</td></tr>`).join("")}
+      </tbody></table></div>` : `<p class="muted">No pods played yet.</p>`}
+    <p class="muted" style="font-size:13px;margin-top:16px">Updated ${new Date(IDX.updated * 1000).toLocaleString()}.</p>`;
+}
+
+// ---- one pod ---------------------------------------------------------------------------------------------------
+let POD = null, view = {player: null, tab: "deck", pick: 0};
+async function podPage(slug) {
+  try { POD = await load(`data/pods/${slug}.json`); } catch (e) { $("#app").innerHTML = `<p>That pod isn't on the site.</p>`; return; }
+  const P = POD.players, ids = Object.keys(P);
+  const withLog = ids.filter(u => P[u].picks?.length || P[u].main?.length);
+  view = {player: withLog.find(u => !u.startsWith("dm:")) || withLog[0] || null, tab: "deck", pick: 0};
+  const champ = POD.stage === "finished" && POD.standings[0] && !POD.teams ? POD.standings[0].player : null;
+  const st = POD.standings;
+  $("#app").innerHTML = `
+    <div class="headrow"><div><span class="eyebrow">${fmtDate(POD.start)} · ${fmtTime(POD.start)}</span>
+      <h1 style="display:flex;gap:10px;align-items:center">${sym(POD.set)}${esc(POD.name)}</h1>
+      <div class="muted">${esc(POD.fmt)} · ${ids.length} players${POD.teams ? " · team draft" : POD.pairing === "swiss" ? " · Swiss" : ""}</div></div>
+      ${champ ? `<div class="card" style="padding:10px 16px"><span class="trophy">🏆</span> <b>${plink(champ)}</b> ${pips(P[champ]?.colours)}</div>` : ""}</div>
+    ${POD.teams ? (() => { const [sa, sb] = POD.teams.score, done = POD.stage === "finished";
+      const side = (t, won) => `<span>${done && won ? `<span class="trophy">🏆</span> ` : ""}<b>${t.map(plink).join(", ")}</b></span>`;
+      return `<h2>Teams</h2><div class="card" style="display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center">${side(POD.teams.a, sa > sb)}
+        <span class="score" style="font-size:22px">${sa}–${sb}</span>${side(POD.teams.b, sb > sa)}</div>`; })() : ""}
+    <h2>Standings</h2>
+    ${st.length ? `<div class="tablebox"><table><thead><tr><th class="r">#</th><th>Player</th><th>Colours</th><th class="r">Matches</th><th class="r">Games</th><th class="r" title="Opponents' match-win %">OMW</th></tr></thead><tbody>
+      ${st.map(x => `<tr><td class="r">${x.place === 1 && POD.stage === "finished" && !POD.teams ? "🏆" : x.place}</td><td>${plink(x.player)}${P[x.player]?.dropped ? ` <span class="muted">(dropped)</span>` : ""}</td>
+        <td>${pips(P[x.player]?.colours)}</td><td class="r"><b>${x.mw}–${x.ml}${x.md ? "–" + x.md : ""}</b></td><td class="r">${x.gw}–${x.gl}</td><td class="r">${pct(x.omw)}</td></tr>`).join("")}
+      </tbody></table></div>` : `<p class="muted">No matches reported${POD.stage ? " yet" : ""}.</p>`}
+    ${POD.rounds.length ? `<h2>Rounds</h2><div class="rounds">${POD.rounds.map((r, i) => `<div class="card"><h3 style="font-size:16px;margin-bottom:6px">Round ${i + 1}</h3>
+      ${r.map(m => m.b === null ? `<div class="match"><span>${plink(m.a)}</span><span class="muted">bye</span></div>` :
+        `<div class="match"><span>${m.aw !== null && m.aw > m.bw ? `<b>${plink(m.a)}</b>` : plink(m.a)} <span class="muted">vs</span> ${m.aw !== null && m.bw > m.aw ? `<b>${plink(m.b)}</b>` : plink(m.b)}</span>
+         <span class="score">${m.aw === null ? `<span class="muted">playing</span>` : `${m.aw}–${m.bw}`}</span></div>`).join("")}</div>`).join("")}</div>` : ""}
+    <h2>Decks and drafts</h2>
+    <div id="dd"></div>`;
+  drawDecks();
+}
+
+function cardEl(cid, extra = "") {
+  const c = POD.cards[cid] || {name: "?"};
+  return `<span class="c ${extra}" data-img="${esc(c.img)}" title="${esc(c.name)}">${c.img ? `<img loading="lazy" src="${esc(c.img)}" alt="${esc(c.name)}">` : `<span class="nm">${esc(c.name)}</span>`}</span>`;
+}
+
+function drawDecks() {
+  const P = POD.players, ids = Object.keys(P).filter(u => P[u].picks?.length || P[u].main?.length || P[u].pool?.length);
+  const box = $("#dd");
+  if (!ids.length) { box.innerHTML = `<div class="note">No draft log yet. The host can add it in the pod's thread with <b>/pod log</b>, and the decks and picks appear here.</div>`; return; }
+  const u = view.player, pl = P[u];
+  let body = "";
+  if (view.tab === "deck") {
+    const main = pl.main?.length ? pl.main : pl.pool;
+    const isLand = cid => /Land/.test(POD.cards[cid]?.type || "");
+    const spells = main.filter(c => !isLand(c)), lands = main.filter(isLand);
+    const by = {};
+    spells.forEach(c => { const k = Math.min(6, Math.floor(POD.cards[c]?.cmc || 0)); (by[k] = by[k] || []).push(c); });
+    const basics = Object.entries(pl.lands || {}).filter(([, n]) => n > 0).map(([c, n]) => `${n} ${({W: "Plains", U: "Island", B: "Swamp", R: "Mountain", G: "Forest"})[c] || c}`).join(", ");
+    body = `<p class="muted" style="margin-top:0">${pl.main?.length ? `${spells.length} spells, ${lands.length} other lands${basics ? ", " + basics : ""}` : "No deck was built in Draftmancer: this is the whole pool."} ${pips(pl.colours)}</p>
+      <div class="deck">${Object.keys(by).sort((a, b) => a - b).map(k => `<div class="stack"><div class="lbl">${k == 6 ? "6+" : k} mana · ${by[k].length}</div>${by[k].sort((a, b) => (POD.cards[a]?.name || "").localeCompare(POD.cards[b]?.name || "")).map(c => cardEl(c)).join("")}</div>`).join("")}
+      ${lands.length ? `<div class="stack"><div class="lbl">Lands · ${lands.length}</div>${lands.map(c => cardEl(c)).join("")}</div>` : ""}</div>
+      ${pl.side?.length ? `<h3 style="font-size:16px;margin:16px 0 6px">Sideboard (${pl.side.length})</h3><div class="list">${pl.side.map(c => `<div data-img="${esc(POD.cards[c]?.img)}"><span>${esc(POD.cards[c]?.name)}</span><span class="muted">${esc(POD.cards[c]?.cost || "")}</span></div>`).join("")}</div>` : ""}`;
+  } else {
+    const picks = pl.picks || [];
+    if (!picks.length) body = `<p class="muted">No picks in the log for this player.</p>`;
+    else {
+      view.pick = Math.max(0, Math.min(view.pick, picks.length - 1));
+      const pk = picks[view.pick], chosen = new Set(pk.pick);
+      let marked = false;
+      body = `<div class="picknav"><button data-step="-1" aria-label="Previous pick">←</button><b style="min-width:110px">Pack ${pk.p}, pick ${pk.k}</b><button data-step="1" aria-label="Next pick">→</button>
+          <input type="range" min="0" max="${picks.length - 1}" value="${view.pick}" aria-label="Pick"></div>
+        <div class="pack">${pk.pack.map(c => { const hit = !marked && chosen.has(c); if (hit) marked = true; return cardEl(c, hit ? "picked" : ""); }).join("")}</div>
+        <p class="muted" style="font-size:13px">Took <b>${pk.pick.map(c => esc(POD.cards[c]?.name)).join(", ")}</b>. Use the arrow keys to step through picks.</p>`;
+    }
+  }
+  box.innerHTML = `<div class="tabs" role="group" aria-label="Player">${ids.map(x => `<button data-p="${esc(x)}" aria-pressed="${x === u}">${esc(P[x].name)}</button>`).join("")}</div>
+    <div class="seg" role="group" aria-label="View" style="margin-bottom:14px"><button data-t="deck" aria-pressed="${view.tab === "deck"}">Deck</button><button data-t="picks" aria-pressed="${view.tab === "picks"}">Picks</button></div>
+    ${body}`;
+  box.querySelectorAll("[data-p]").forEach(b => b.onclick = () => { view.player = b.dataset.p; drawDecks(); });
+  box.querySelectorAll("[data-t]").forEach(b => b.onclick = () => { view.tab = b.dataset.t; drawDecks(); });
+  box.querySelectorAll("[data-step]").forEach(b => b.onclick = () => { view.pick += +b.dataset.step; drawDecks(); });
+  const r = box.querySelector("input[type=range]");
+  if (r) r.oninput = () => { view.pick = +r.value; drawDecks(); box.querySelector("input[type=range]").focus(); };
+}
+document.addEventListener("keydown", e => {
+  if (!POD || view.tab !== "picks" || !location.hash.startsWith("#pod-")) return;
+  if (e.key === "ArrowLeft" || e.key === "ArrowRight") { view.pick += e.key === "ArrowRight" ? 1 : -1; drawDecks(); e.preventDefault(); }
+});
+
+// ---- players and the leaderboard --------------------------------------------------------------------------------
+function tally() {
+  const t = {};
+  for (const p of IDX.past) for (const [u, r] of Object.entries(p.results)) {
+    if (u.startsWith("dm:")) continue;
+    const x = t[u] = t[u] || {u, pods: 0, mw: 0, ml: 0, md: 0, gw: 0, gl: 0, wins: 0, last: 0};
+    x.pods++; x.mw += r[0]; x.ml += r[1]; x.md += r[2]; x.gw += r[3]; x.gl += r[4];
+    if (p.winner === u) x.wins++;
+    x.last = Math.max(x.last, p.start);
+  }
+  return Object.values(t);
+}
+let lbSort = "mw";
+function leaderboard() {
+  const rows = tally().map(x => ({...x, pct: x.mw + x.ml + x.md ? x.mw / (x.mw + x.ml + x.md) : 0}));
+  const key = {mw: x => x.mw * 1000 + x.pct, pct: x => x.pct * 1000 + x.mw, wins: x => x.wins * 1000 + x.mw, pods: x => x.pods * 1000 + x.mw}[lbSort];
+  rows.sort((a, b) => key(b) - key(a));
+  const th = (k, label) => `<th class="r"><button style="font:inherit;background:none;border:0;color:inherit;cursor:pointer;text-transform:inherit;letter-spacing:inherit;font-weight:${lbSort === k ? 800 : 600}" data-s="${k}">${label}${lbSort === k ? " ↓" : ""}</button></th>`;
+  $("#app").innerHTML = `<span class="eyebrow">All pods</span><h1>Leaderboard</h1>
+    ${rows.length ? `<div class="tablebox" style="margin-top:20px"><table><thead><tr><th class="r">#</th><th>Player</th>${th("pods", "Pods")}${th("mw", "Match wins")}<th class="r">Record</th>${th("pct", "Win %")}<th class="r">Games</th>${th("wins", "🏆")}</tr></thead><tbody>
+      ${rows.map((x, i) => `<tr><td class="r">${i + 1}</td><td>${plink(x.u)}</td><td class="r">${x.pods}</td><td class="r"><b>${x.mw}</b></td><td class="r">${x.mw}–${x.ml}${x.md ? "–" + x.md : ""}</td><td class="r">${pct(x.pct)}</td><td class="r">${x.gw}–${x.gl}</td><td class="r">${x.wins || ""}</td></tr>`).join("")}
+    </tbody></table></div>` : `<p class="muted">No results yet.</p>`}`;
+  document.querySelectorAll("[data-s]").forEach(b => b.onclick = () => { lbSort = b.dataset.s; leaderboard(); });
+}
+
+function playerPage(uid) {
+  const mine = IDX.past.filter(p => p.players.includes(uid));
+  const t = tally().find(x => x.u === uid) || {pods: 0, mw: 0, ml: 0, md: 0, gw: 0, gl: 0, wins: 0};
+  const cols = {};
+  mine.forEach(p => { const c = p.colours[uid]; if (c) cols[c] = (cols[c] || 0) + 1; });
+  const up = IDX.upcoming.filter(p => p.players.includes(uid) && p.start > Date.now() / 1000 - 3600);
+  $("#app").innerHTML = `<span class="eyebrow">Player</span><h1>${esc(who(uid))}</h1>
+    <div class="cards" style="margin-top:20px">
+      <div class="card"><span class="eyebrow">Pods</span><div style="font-size:28px;font-weight:700">${t.pods}</div></div>
+      <div class="card"><span class="eyebrow">Matches</span><div style="font-size:28px;font-weight:700">${t.mw}–${t.ml}${t.md ? "–" + t.md : ""}</div><div class="muted">${t.gw}–${t.gl} in games</div></div>
+      <div class="card"><span class="eyebrow">Trophies</span><div style="font-size:28px;font-weight:700">${t.wins ? "🏆".repeat(Math.min(t.wins, 5)) + (t.wins > 5 ? " ×" + t.wins : "") : "–"}</div></div>
+      <div class="card"><span class="eyebrow">Colours played</span><div class="chips">${Object.entries(cols).sort((a, b) => b[1] - a[1]).map(([c, n]) => `<span class="chip">${pips(c)} ${n}</span>`).join("") || `<span class="muted">No logs yet</span>`}</div></div>
     </div>
-  </div>
-</section>
+    ${up.length ? `<h2>Signed up for</h2><div class="chips">${up.map(p => `<span class="chip">${esc(p.name)} · ${fmtDate(p.start)} ${fmtTime(p.start)}</span>`).join("")}</div>` : ""}
+    <h2>Pods</h2>
+    ${mine.length ? `<div class="tablebox"><table><thead><tr><th>Date</th><th>Pod</th><th>Format</th><th>Deck</th><th class="r">Place</th><th class="r">Record</th></tr></thead><tbody>
+      ${mine.map(p => { const r = p.results[uid]; return `<tr><td>${fmtDate(p.start)}</td><td><a href="#pod-${esc(p.slug)}">${esc(p.name)}</a></td><td>${sym(p.set)} ${esc(p.fmt)}</td><td>${pips(p.colours[uid])}</td>
+        <td class="r">${r ? (r[5] === 1 && p.winner === uid ? "🏆" : r[5]) : "–"}</td><td class="r">${r ? rec(r) : "–"}</td></tr>`; }).join("")}
+    </tbody></table></div>` : `<p class="muted">No pods yet.</p>`}`;
+}
 
-<section id="draft">
-  <h2>Drafting</h2>
-  <div class="cols">
-    <ul class="ticks">
-      <li>Ten minutes before the start, the bot posts the <b>Draftmancer link</b> in the pod's thread. Open it and you're at the table.</li>
-      <li>Set your name in Draftmancer (top of the page) to your <b>Arena name</b>, so opponents can find you.</li>
-      <li>The <b>first person in is the host</b>: in the session settings, pick the set (or cube) from the launcher, check everyone is in, then start. Draftmancer runs a ready check first.</li>
-      <li>After the last pick, build your deck in Draftmancer, add basic lands, then press <b>Export</b> and choose the Arena format to copy the list.</li>
-      <li>In Arena, go to <b>Decks</b> and choose <b>Import</b>. Check the lands came through.</li>
-      <li>Arena only lets you play cards you own: craft any you're missing with wildcards before your first match.</li>
-    </ul>
-    <div class="discord" aria-label="Example lobby message in the pod thread">
-      <div class="msg"><span class="who">Pod Launcher</span><br>🟢 <b>Early Pod</b> starts in 10 minutes. Draftmancer lobby: <span style="color:#00a8fc">draftmancer.com/?session=early-pod-dec22-1fc8</span><br>The first one in is the host: set the format to <b>Reality Fracture</b> in the session settings, then start once everyone is in (8 signed up).</div>
-    </div>
-  </div>
-</section>
-
-<section id="matches">
-  <h2>Matches</h2>
-  <div class="cols">
-    <ul class="ticks">
-      <li><b>8 players: three rounds of Swiss.</b> The host opens Draftmancer's <b>Bracket</b> after the draft and picks Swiss, and everyone can see their pairings there.</li>
-      <li><b>6 players: team draft</b>, three against three, with Draftmancer's team bracket. Teams don't talk during the draft.</li>
-      <li>Other sizes: whatever the table agrees. Draftmancer's bracket handles byes.</li>
-      <li>Find your opponent on Arena: add them as a friend with their full Arena ID (Name#12345), then <b>Challenge</b> them and choose a <b>Limited Tournament Match</b> (best of three).</li>
-      <li>After each match, record the result in the Draftmancer bracket and post it in the pod's thread, for example <code>Sam 2–1 Alex</code>.</li>
-      <li>The next round starts as soon as both players are free. No need to wait for the whole table.</li>
-    </ul>
-    <div class="note"><b>Post your deck.</b> Share a screenshot of your deck and its colours in the thread when you're done. It's how we learn which decks worked.</div>
-  </div>
-</section>
-
-<section id="etiquette">
-  <h2>Etiquette</h2>
-  <ul class="ticks">
-    <li>Only sign up for pods you can make. If plans change, press <b>Leave</b> as early as you can: a pod one short of a table hurts everyone.</li>
-    <li>Join the Draftmancer table as soon as the link is posted.</li>
-    <li>Play all three rounds, win or lose.</li>
-    <li>If someone disconnects, wait up to two minutes before moving on.</li>
-    <li>Report your result as soon as your match ends, so the next round can start.</li>
-    <li>Stuck? Ask in the thread: someone will help.</li>
-  </ul>
-</section>
-
-<section id="organisers">
-  <h2>Organisers</h2>
-  <p style="color:var(--muted);margin-top:0">These are the bot's slash commands. Type <code>/</code> in Discord to see them; names and formats autocomplete as you type.</p>
-  <div class="cols">
-    <div class="cmds">
-      <h3>Today's launcher</h3>
-      <div class="cmd"><code>/pod add</code> name start format<p>Add an extra pod for today, e.g. <code>/pod add Bonus Pod 22:00 Final Fantasy</code>. You're signed up straight away.</p></div>
-      <div class="cmd"><code>/pod edit</code> name<p>Move a pod's start, or change its format or name. Everyone signed up gets pinged.</p></div>
-      <div class="cmd"><code>/pod cancel</code> name<p>Call a pod off. Its thread is told.</p></div>
-    </div>
-    <div class="cmds">
-      <h3>The daily schedule</h3>
-      <div class="cmd"><code>/schedule list</code><p>The pods posted every day, with times in your time zone.</p></div>
-      <div class="cmd"><code>/schedule add</code> name start format [days]<p>A new daily pod, e.g. <code>/schedule add Late Pod 21:30 Star Trek weekdays</code>. Days: daily, weekdays, weekends, or a list like mon,wed,fri.</p></div>
-      <div class="cmd"><code>/schedule edit</code> · <code>/schedule remove</code><p>Change or stop a daily pod, from the next launcher on.</p></div>
-    </div>
-  </div>
-  <p style="color:var(--muted)">Times you type are in UK time. A format named after a Magic set (or its code, like <code>FIN</code>) gets that set's symbol on its button. Server admins also have <code>/pod here</code> (choose the launcher channel) and <code>/pod post</code> (post today's launcher now).</p>
-</section>
-
-<section id="faq">
-  <h2>FAQ</h2>
-  <details><summary>What if only a few people sign up?</summary><p>The thread opens at 5. If a pod hasn't reached 5 by ten minutes before the start, the bot marks it "didn't fill" and posts no link. Four players can still agree to draft (Draftmancer's Pick 2 mode works well for small tables).</p></details>
-  <details><summary>Do I need to own the cards on Arena?</summary><p>Yes. Arena only lets you play cards in your collection, so craft any you're missing with wildcards. Commons and uncommons from the current set are usually easy to cover.</p></details>
-  <details><summary>Can more than 8 play?</summary><p>Draftmancer seats up to 16. For 9 or 10, play Swiss with byes. For more, split into two tables with two Draftmancer sessions: add a second pod with <code>/pod add</code>.</p></details>
-  <details><summary>What time zone is the schedule in?</summary><p>The launcher shows every time in your own time zone. Commands take times in UK time.</p></details>
-</section>
-
-<footer>Pod Draft Guide for our Discord group. Magic: The Gathering and its set symbols are property of Wizards of the Coast. This is unofficial fan content, not approved or endorsed by Wizards. Set symbols on the bot come from Scryfall.</footer>
-</main>
+// card preview on hover (desktop)
+const pv = $("#preview");
+document.addEventListener("mouseover", e => {
+  const el = e.target.closest("[data-img]");
+  if (!el || !el.dataset.img || matchMedia("(hover: none)").matches) { pv.style.display = "none"; return; }
+  pv.src = el.dataset.img; pv.style.display = "block";
+});
+document.addEventListener("mousemove", e => {
+  if (pv.style.display !== "block") return;
+  const x = e.clientX + 20 + 250 > innerWidth ? e.clientX - 270 : e.clientX + 20;
+  pv.style.left = x + "px"; pv.style.top = Math.min(e.clientY - 40, innerHeight - 360) + "px";
+});
+addEventListener("hashchange", route);
+route();
+</script>
 </body>
 </html>

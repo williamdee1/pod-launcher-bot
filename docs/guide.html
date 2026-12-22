@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pod Draft Guide</title>
+<meta name="description" content="How our Draftmancer pod drafts work: signing up on Discord, drafting, playing your matches on Arena.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Figtree:wght@400;500;600&display=swap">
+<style>
+:root {
+  --bg: #f6f4ef; --panel: #ffffff; --ink: #1d1f1c; --muted: #5d625a; --line: #e2ded4;
+  --accent: #1f7a45; --accent-ink: #ffffff; --accent-soft: #e3f1e8;
+  --discord: #313338; --discord-panel: #2b2d31; --discord-ink: #dbdee1; --discord-muted: #949ba4; --discord-btn: #248046;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #161815; --panel: #1f221e; --ink: #ecebe6; --muted: #a3a89f; --line: #30342e;
+          --accent: #4fbf7e; --accent-ink: #0d1f14; --accent-soft: #1d3326; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 Figtree, system-ui, sans-serif; }
+a { color: var(--accent); }
+.wrap { max-width: 980px; margin: 0 auto; padding: 0 max(16px, env(safe-area-inset-left)) 64px; }
+header { padding: 56px 0 28px; }
+.eyebrow { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+h1, h2, h3 { font-family: "Bricolage Grotesque", Figtree, system-ui, sans-serif; line-height: 1.15; text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(34px, 6vw, 52px); margin-top: 6px; }
+.lede { color: var(--muted); max-width: 60ch; margin: 12px 0 0; font-size: 18px; }
+nav { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); }
+nav .wrap { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-top: 10px; padding-bottom: 10px; }
+nav a { white-space: nowrap; text-decoration: none; color: var(--ink); font-weight: 500; font-size: 14px; padding: 6px 12px; border-radius: 999px; }
+nav a:hover { background: var(--accent-soft); }
+section { padding-top: 48px; scroll-margin-top: 56px; }
+h2 { font-size: 30px; margin-bottom: 16px; }
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; align-items: start; }
+@media (max-width: 760px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+ul.ticks { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+ul.ticks li { padding-left: 26px; position: relative; }
+ul.ticks li::before { content: ""; position: absolute; left: 4px; top: .62em; width: 10px; height: 10px; border-radius: 3px; background: var(--accent); }
+.steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 760px) { .steps { grid-template-columns: minmax(0, 1fr); } }
+.step { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+.step .n { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-weight: 700; margin-bottom: 10px; }
+.step h3 { font-size: 19px; margin-bottom: 8px; }
+.step ul { margin: 0; padding-left: 18px; color: var(--muted); }
+code, kbd { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .9em; background: var(--accent-soft); padding: 1px 6px; border-radius: 6px; }
+.note { margin-top: 18px; background: var(--accent-soft); border-radius: 12px; padding: 14px 16px; }
+/* a Discord-style mock, always in Discord's dark look */
+.discord { background: var(--discord); color: var(--discord-ink); border-radius: 12px; padding: 16px; font-size: 14px; line-height: 1.45; }
+.embed { background: var(--discord-panel); border-left: 4px solid var(--discord-btn); border-radius: 4px; padding: 12px 14px; }
+.embed .t { font-weight: 700; font-size: 16px; margin-bottom: 6px; color: #f2f3f5; }
+.embed .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+.embed .f b { color: #f2f3f5; }
+.embed .ts { background: #3f4147; border-radius: 3px; padding: 0 3px; }
+.embed .q { border-left: 3px solid #4e5058; padding-left: 8px; color: var(--discord-muted); margin-top: 4px; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.btn { background: var(--discord-btn); color: #fff; font-weight: 600; border-radius: 6px; padding: 7px 12px; font-size: 14px; }
+.sym { width: 18px; height: 18px; vertical-align: -4px; }
+.btn.grey { background: #4e5058; } .btn.blue { background: #5865f2; }
+.msg { margin-top: 10px; background: var(--discord-panel); border-radius: 8px; padding: 10px 12px; }
+.msg .who { color: #f2f3f5; font-weight: 600; }
+.cmds { display: grid; gap: 10px; }
+.cmd { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.cmd code { font-weight: 600; }
+.cmd p { margin: 6px 0 0; color: var(--muted); }
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; }
+details + details { margin-top: 10px; }
+summary { cursor: pointer; font-weight: 600; }
+details p, details ul { color: var(--muted); margin: 8px 0 2px; }
+footer { margin-top: 56px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); padding-top: 16px; }
+</style>
+</head>
+<body>
+<header class="wrap">
+  <span class="eyebrow">Pod drafts · Draftmancer + MTG Arena</span>
+  <h1>Pod Draft Guide</h1>
+  <p class="lede">We draft together on Draftmancer, then play our matches on Arena. Here's how to join a pod and what happens on the night.</p>
+</header>
+<nav aria-label="Sections"><div class="wrap">
+  <a href="./">← Pods</a><a href="#how">How to play</a><a href="#signup">Signing up</a><a href="#draft">Drafting</a><a href="#matches">Matches</a><a href="#etiquette">Etiquette</a><a href="#organisers">Organisers</a><a href="#faq">FAQ</a>
+</div></nav>
+<main class="wrap">
+
+<section id="how">
+  <h2>How to play</h2>
+  <div class="steps">
+    <div class="step"><span class="n">1</span><h3>Sign up on Discord</h3><ul>
+      <li>The bot posts the day's pods in the coordination channel every morning</li>
+      <li>Press a pod's button to join it</li>
+      <li>Its thread opens at 5 players</li></ul></div>
+    <div class="step"><span class="n">2</span><h3>Draft on Draftmancer</h3><ul>
+      <li>The link goes in the thread 10 minutes before the start</li>
+      <li>Use your Arena name in Draftmancer</li>
+      <li>Build, then press Export to copy the deck</li></ul></div>
+    <div class="step"><span class="n">3</span><h3>Play on Arena</h3><ul>
+      <li>The bot posts each round's pairings in the thread</li>
+      <li>Challenge your opponent to a Limited Tournament Match</li>
+      <li>Press your match's button to report the result</li></ul></div>
+  </div>
+</section>
+
+<section id="signup">
+  <h2>Signing up</h2>
+  <div class="cols">
+    <ul class="ticks">
+      <li>Press a pod's button on the <b>Daily Pod Launcher</b> to sign up. Sign up for every pod you'd play.</li>
+      <li>Press the same button again to leave that pod, or <b>Leave</b> to leave all of them.</li>
+      <li>Times show in your own time zone. "in 5 hours" counts down to the start.</li>
+      <li>At <b>5 players</b> the bot opens a thread for the pod and pings everyone in it.</li>
+      <li>The start time is the deadline: after it, the pod closes to sign-ups.</li>
+      <li>Press <b>Notifications</b> to be pinged when each day's launcher goes up. Press it again to stop.</li>
+      <li>Want a pod at another time? Anyone can add one with <code>/pod add</code>.</li>
+    </ul>
+    <div class="discord" aria-label="Example launcher in Discord">
+      <div class="embed">
+        <div class="t">🚀 Daily Pod Launcher · Tue 22 Dec</div>
+        <div><b>Choose a time and format to draft</b><br><img class="sym" src="fra.png" alt=""> <b>Reality Fracture</b></div>
+        <div class="grid">
+          <div class="f"><b>🌅 Early Pod</b><br><span class="ts">Tuesday 22 December 2026 19:00</span> · <span class="ts">in 5 hours</span><br><b>Reality Fracture</b> (4)
+            <div class="q">Sam<br>Priya<br>Jordan<br>Alex</div></div>
+          <div class="f"><b>🌙 Late Pod</b><br><span class="ts">Tuesday 22 December 2026 21:30</span> · <span class="ts">in 7 hours</span><br><b>Reality Fracture</b> (2)
+            <div class="q">Robin<br>Kai</div></div>
+        </div>
+      </div>
+      <div class="btns"><span class="btn"><img class="sym" src="fra.png" alt=""> Early Pod</span><span class="btn"><img class="sym" src="fra.png" alt=""> Late Pod</span></div>
+      <div class="btns"><span class="btn grey">❌ Leave</span><span class="btn grey">📖 Guide</span><span class="btn blue">🔔 Notifications</span></div>
+    </div>
+  </div>
+</section>
+
+<section id="draft">
+  <h2>Drafting</h2>
+  <div class="cols">
+    <ul class="ticks">
+      <li>Ten minutes before the start, the bot posts the <b>Draftmancer link</b> in the pod's thread. Open it and you're at the table.</li>
+      <li>Set your name in Draftmancer (top of the page) to your Discord or Arena name, so the bot knows who's who in the draft log. Using another name? Tell the bot once with <code>/profile draftmancer:</code>.</li>
+      <li>The <b>first person in is the host</b>: in the session settings, pick the set (or cube) from the launcher, check everyone is in, then start. Draftmancer runs a ready check first.</li>
+      <li>After the last pick, build your deck in Draftmancer (so it's saved in the log), add basic lands, then press <b>Export</b> and choose the Arena format to copy the list.</li>
+      <li>In Arena, go to <b>Decks</b> and choose <b>Import</b>. Check the lands came through.</li>
+      <li>Arena only lets you play cards you own: craft any you're missing with wildcards before your first match.</li>
+    </ul>
+    <div class="discord" aria-label="Example lobby message in the pod thread">
+      <div class="msg"><span class="who">Pod Launcher</span><br>🟢 <b>Early Pod</b> starts in 10 minutes. Draftmancer lobby: <span style="color:#00a8fc">draftmancer.com/?session=early-pod-dec22-1fc8</span><br>The first one in is the host: set the format to <b>Reality Fracture</b> in the session settings, then start once everyone is in (8 signed up).</div>
+    </div>
+  </div>
+</section>
+
+<section id="matches">
+  <h2>Matches</h2>
+  <div class="cols">
+    <ul class="ticks">
+      <li>When decks are built, anyone in the pod presses <b>Start matches</b> under the lobby message (or types <code>/pod start</code> in the thread). The bot posts round 1 pairings and pings everyone.</li>
+      <li><b>Three rounds of Swiss</b>: round 1 pairs you across the table, later rounds pair players on the same record, with no rematches. With an odd number, one player a round gets a bye (a win).</li>
+      <li><b>6 players</b> can choose a <b>team draft</b> instead: three against three, everyone plays each player on the other team once. Teams don't talk during the draft.</li>
+      <li>Find your opponent on Arena: add them as a friend with their Arena ID (the pairings show it once they've set it with <code>/profile</code>), then <b>Challenge</b> them and choose a <b>Limited Tournament Match</b> (best of three).</li>
+      <li>After your match, press its button under the pairings and pick the score. Either player can report it, and can change it until the next round starts.</li>
+      <li>The next round is paired as soon as every match is in. After round 3 the bot posts the final standings.</li>
+      <li>Can't play on? Type <code>/pod drop</code> in the thread, and you won't be paired again.</li>
+    </ul>
+    <div class="note"><b>Host: save the draft.</b> After everyone has built their deck in Draftmancer, open <b>Game Logs</b> in Draftmancer, press <b>Download</b> on this draft, and attach the file in the pod's thread with <code>/pod log</code>. The picks and decks then appear on the <a href="./">site</a>, next to the results.</div>
+  </div>
+</section>
+
+<section id="etiquette">
+  <h2>Etiquette</h2>
+  <ul class="ticks">
+    <li>Only sign up for pods you can make. If plans change, press <b>Leave</b> as early as you can: a pod one short of a table hurts everyone.</li>
+    <li>Join the Draftmancer table as soon as the link is posted.</li>
+    <li>Play all three rounds, win or lose.</li>
+    <li>If someone disconnects, wait up to two minutes before moving on.</li>
+    <li>Report your result as soon as your match ends, so the next round can start.</li>
+    <li>Stuck? Ask in the thread: someone will help.</li>
+  </ul>
+</section>
+
+<section id="organisers">
+  <h2>Organisers</h2>
+  <p style="color:var(--muted);margin-top:0">These are the bot's slash commands. Type <code>/</code> in Discord to see them; names and formats autocomplete as you type.</p>
+  <div class="cols">
+    <div class="cmds">
+      <h3>Today's launcher</h3>
+      <div class="cmd"><code>/pod add</code> name start format<p>Add an extra pod for today, e.g. <code>/pod add Bonus Pod 22:00 Final Fantasy</code>. You're signed up straight away.</p></div>
+      <div class="cmd"><code>/pod edit</code> name<p>Move a pod's start, or change its format or name. Everyone signed up gets pinged.</p></div>
+      <div class="cmd"><code>/pod cancel</code> name<p>Call a pod off. Its thread is told.</p></div>
+      <h3>During a pod</h3>
+      <div class="cmd"><code>/pod start</code> · <code>/pod drop</code> [player]<p>Pair round 1, or drop out. Organisers can drop someone else, and can correct any result with the match buttons, even after the pod.</p></div>
+      <div class="cmd"><code>/pod log</code> file<p>Attach Draftmancer's draft log (in the thread, or pick the pod), so picks and decks go on the site.</p></div>
+      <div class="cmd"><code>/profile</code> arena draftmancer name<p>Your Arena ID for pairings (never shown on the site), your Draftmancer name if it's different, and the name the site shows.</p></div>
+    </div>
+    <div class="cmds">
+      <h3>The daily schedule</h3>
+      <div class="cmd"><code>/schedule list</code><p>The pods posted every day, with times in your time zone.</p></div>
+      <div class="cmd"><code>/schedule add</code> name start format [days]<p>A new daily pod, e.g. <code>/schedule add Late Pod 21:30 Star Trek weekdays</code>. Days: daily, weekdays, weekends, or a list like mon,wed,fri.</p></div>
+      <div class="cmd"><code>/schedule edit</code> · <code>/schedule remove</code><p>Change or stop a daily pod, from the next launcher on.</p></div>
+    </div>
+  </div>
+  <p style="color:var(--muted)">Times you type are in UK time. A format named after a Magic set (or its code, like <code>FIN</code>) gets that set's symbol on its button. Server admins also have <code>/pod here</code> (choose the launcher channel) and <code>/pod post</code> (post today's launcher now).</p>
+</section>
+
+<section id="faq">
+  <h2>FAQ</h2>
+  <details><summary>What if only a few people sign up?</summary><p>The thread opens at 5. If a pod hasn't reached 5 by ten minutes before the start, the bot marks it "didn't fill" and posts no link. Four players can still agree to draft (Draftmancer's Pick 2 mode works well for small tables).</p></details>
+  <details><summary>Do I need to own the cards on Arena?</summary><p>Yes. Arena only lets you play cards in your collection, so craft any you're missing with wildcards. Commons and uncommons from the current set are usually easy to cover.</p></details>
+  <details><summary>Can more than 8 play?</summary><p>Draftmancer seats up to 16. For 9 or 10, play Swiss with byes. For more, split into two tables with two Draftmancer sessions: add a second pod with <code>/pod add</code>.</p></details>
+  <details><summary>What goes on the site?</summary><p>Each pod that ran: who played, the pairings and results, final standings, and (once the log is in) everyone's deck and every pick. It's public, so anyone with the link can see it. Your Arena ID is never published; use <code>/profile name:</code> to choose the name shown.</p></details>
+  <details><summary>What time zone is the schedule in?</summary><p>The launcher shows every time in your own time zone. Commands take times in UK time.</p></details>
+</section>
+
+<footer>Pod Draft Guide for our Discord group. Magic: The Gathering and its set symbols are property of Wizards of the Coast. This is unofficial fan content, not approved or endorsed by Wizards. Set symbols on the bot come from Scryfall.</footer>
+</main>
+</body>
+</html>

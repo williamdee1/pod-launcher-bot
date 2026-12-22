@@ -32,6 +32,8 @@ class Config:
     queue_role: str = "Pod Draft Queue"
     organiser_role: str = ""
     guide_url: str = ""
+    site_url: str = ""
+    rounds: int = 3
     pods: list = field(default_factory=list)
 
     @property

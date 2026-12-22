@@ -12,10 +12,31 @@ Each day at `post_time` the bot posts a **Daily Pod Launcher** in your coordinat
 - `/pod cancel name`: cancel a pod on today's launcher.
 - `/pod edit` and `/pod cancel` work for the pod's creator and for organisers.
 
+## Matches, results and the site
+
+- **Start matches.** The lobby message has a **Start matches** button (or use `/pod start` in the thread). Anyone in the pod, or an organiser, presses it once decks are built. Six players can choose a 3 v 3 team draft; otherwise it's `rounds` rounds of Swiss (3 by default).
+- **Pairings.** Round 1 pairs across the table if the draft log is already in, otherwise at random. Later rounds pair players on the same points with no rematches, and the bye goes to the lowest player who hasn't had one. The pairings post pings the players and shows their Arena IDs if they've set them with `/profile`.
+- **Results.** Each match has a button. Either player presses it and picks the score. They can change it until the next round is paired; organisers can change any result, even after the pod. When every match in a round is in, the next round is paired. After the last round, the bot posts the final standings and announces the winner in the channel.
+- **`/pod drop`.** Drops you, or someone else if you're an organiser, from future rounds.
+- **`/pod log`.** Attach Draftmancer's draft log: Game Logs, then Download on the draft, giving a `DraftLog_....txt` file. The bot matches Draftmancer names to Discord people by `/profile draftmancer:`, then display or site name, then Arena name. It says who it couldn't place.
+- **`/profile arena draftmancer name`.** Your Arena ID, shown in pairings and never on the site; your Draftmancer name; and the name the site shows.
+- "Organisers" for results and drops means Manage Server, or the `organiser_role` once you set one.
+
+**The site.** `docs/index.html` is a page that reads `data/index.json` and `data/pods/<slug>.json`. It has upcoming pods, past pods, each pod's standings, rounds, decks and pick-by-pick draft, player pages and a leaderboard. The bot builds those files from its database and commits them, along with everything in `docs/`, to the repo's **`gh-pages`** branch. GitHub Pages serves that branch. Railway only deploys `main`, so the bot's commits don't restart it. To turn this on, add two Railway variables:
+
+1. `GITHUB_REPO` = `williamdee1/pod-launcher-bot`.
+2. `GITHUB_TOKEN` = a fine-grained personal access token:
+   1. Go to GitHub, then **Settings > Developer settings > Fine-grained tokens > Generate new token**.
+   2. Under repository access, choose **Only select repositories** and pick `pod-launcher-bot`.
+   3. Under permissions, set **Contents** to **Read and write**.
+   4. Pick an expiry you're happy to renew.
+
+The bot publishes once a minute when something has changed. The page then updates once GitHub Pages rebuilds, usually within a minute or two. Edits to `docs/` reach the site the next time the bot restarts, which happens after every push to `main`.
+
 ## Set icons and the guide
 
 - A pod whose format is a Magic set gets that set's symbol on its button and in the launcher. The format can be the set's name (`Final Fantasy`) or its code (`FIN`), and names that start with one work too (`Final Fantasy Flashback`). The bot takes the symbol from Scryfall and saves it once as one of the bot's own emojis, named like `set_fin`. Cubes get 🧊; other formats keep the pod's emoji.
-- The **Guide** button opens `guide_url`. The guide is `docs/index.html`, published by GitHub Pages at https://williamdee1.github.io/pod-launcher-bot/. Edit it and push, and the page updates within a minute or two.
+- The **Guide** button opens `guide_url`, which is `docs/guide.html` on the site.
 
 ## Changing the daily pods
 
