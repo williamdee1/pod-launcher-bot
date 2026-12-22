@@ -170,6 +170,10 @@ class GitHub:
                 await self._call(s, "PATCH", f"/git/refs/heads/{self.branch}", {"sha": c["sha"]})
             else:
                 await self._call(s, "POST", "/git/refs", {"ref": f"refs/heads/{self.branch}", "sha": c["sha"]})
+            try:                    # pushes usually rebuild Pages anyway; this makes sure (needs Pages: write)
+                await self._call(s, "POST", "/pages/builds", ok=(200, 201))
+            except RuntimeError:
+                pass
             return c["sha"]
 
 

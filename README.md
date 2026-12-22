@@ -28,7 +28,7 @@ Each day at `post_time` the bot posts a **Daily Pod Launcher** in your coordinat
 2. `GITHUB_TOKEN` = a fine-grained personal access token:
    1. Go to GitHub, then **Settings > Developer settings > Fine-grained tokens > Generate new token**.
    2. Under repository access, choose **Only select repositories** and pick `pod-launcher-bot`.
-   3. Under permissions, set **Contents** to **Read and write**.
+   3. Under permissions, set **Contents** and **Pages** to **Read and write**.
    4. Pick an expiry you're happy to renew.
 
 The bot publishes once a minute when something has changed. The page then updates once GitHub Pages rebuilds, usually within a minute or two. Edits to `docs/` reach the site the next time the bot restarts, which happens after every push to `main`.
