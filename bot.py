@@ -15,8 +15,8 @@ import discord
 from discord import app_commands
 from discord.ext import tasks
 
-from launcher import (draftmancer_link, launcher_day, load_config, next_start, parse_hhmm, planned_start, render,
-                      session_name)
+from launcher import (PodPlan, draftmancer_link, launcher_day, load_config, next_start, normalise_days, parse_hhmm,
+                      planned_start, render, session_name)
 from store import Store
 
 HERE = Path(__file__).parent
@@ -32,8 +32,13 @@ class PodBot(discord.Client):
         super().__init__(intents=discord.Intents.default())
         self.cfg = load_config(HERE / "config.toml")
         self.store = Store(os.environ.get("POD_DB") or HERE / "pods.db")   # POD_DB: e.g. /data/pods.db on a host volume
+        if not self.store.get("plans_seeded"):          # config.toml's pods are only the starting schedule
+            for p in self.cfg.pods:
+                self.store.add_plan(p.name, p.emoji, p.time, p.format, p.role, normalise_days(p.days))
+            self.store.set("plans_seeded", 1)
         self.tree = app_commands.CommandTree(self)
         self.tree.add_command(PodCommands(self))
+        self.tree.add_command(ScheduleCommands(self))
 
     async def setup_hook(self):
         self.add_dynamic_items(PodButton, LeaveButton, NotifyButton)
@@ -44,6 +49,27 @@ class PodBot(discord.Client):
             self.tree.copy_global_to(guild=g)
             await self.tree.sync(guild=g)
         log.info("logged in as %s in %s", self.user, [g.name for g in self.guilds])
+
+    def plans(self):
+        return [PodPlan(p["name"], p["time"], p["fmt"], p["emoji"] or "", p["role"] or "", p["days"])
+                for p in self.store.plans()]
+
+    def can_organise(self, member):
+        """Who may change the schedule and other people's pods: everyone if organiser_role is empty, else members
+        with that role (and server admins)."""
+        role = self.cfg.organiser_role
+        return (not role or member.guild_permissions.manage_guild
+                or any(r.name == role for r in getattr(member, "roles", [])))
+
+    def today_launcher(self):
+        """The launcher people are signing up on now (None if there isn't one)."""
+        cur = self.store.launcher_for(launcher_day(self.cfg, now()).isoformat())
+        return cur or self.store.launcher_for(now().astimezone(self.cfg.tz).date().isoformat())
+
+    def open_pod(self, name):
+        pods = [p for l in self.store.open_launchers() for p in self.store.pods(l["id"])
+                if not p["closed"] and p["name"].lower() == name.strip().lower()]
+        return pods[0] if pods else None
 
     # ---- the launcher message --------------------------------------------------------------------------------
     def channel(self):
@@ -93,7 +119,7 @@ class PodBot(discord.Client):
         if old:
             return old
         lid = self.store.add_launcher(day.isoformat(), channel.id)
-        for p in self.cfg.pods:
+        for p in self.plans():
             start = planned_start(self.cfg, day, p.time)
             if not p.runs_on(day) or start <= now():
                 continue
@@ -168,7 +194,7 @@ class PodBot(discord.Client):
         today = local.date()
         if (ch is not None and local.time() >= parse_hhmm(self.cfg.post_time)
                 and not self.store.launcher_for(today.isoformat())
-                and any(p.runs_on(today) and planned_start(self.cfg, today, p.time) > t for p in self.cfg.pods)):
+                and any(p.runs_on(today) and planned_start(self.cfg, today, p.time) > t for p in self.plans())):
             await self.post_launcher(today, ch)
         for launcher in self.store.open_launchers():
             dirty, pods = False, self.store.pods(launcher["id"])
@@ -267,6 +293,26 @@ class NotifyButton(discord.ui.DynamicItem[discord.ui.Button], template=r"pod:not
 
 
 # ---- slash commands ---------------------------------------------------------------------------------------------
+def _choices(names, current):
+    return [app_commands.Choice(name=n, value=n) for n in sorted(set(names)) if current.lower() in n.lower()][:25]
+
+
+async def open_pod_choices(interaction, current: str):
+    s = interaction.client.store
+    return _choices([p["name"] for l in s.open_launchers() for p in s.pods(l["id"]) if not p["closed"]], current)
+
+
+async def plan_choices(interaction, current: str):
+    return _choices([p["name"] for p in interaction.client.store.plans()], current)
+
+
+async def format_choices(interaction, current: str):
+    """Formats already in use, plus whatever is being typed (so a new one can be picked too)."""
+    s = interaction.client.store
+    used = [p["fmt"] for p in s.plans()] + [p["fmt"] for l in s.open_launchers() for p in s.pods(l["id"])]
+    return _choices(used + ([current] if current else []), current)
+
+
 class PodCommands(app_commands.Group):
     def __init__(self, bot):
         super().__init__(name="pod", description="Draftmancer pod launcher")
@@ -274,7 +320,8 @@ class PodCommands(app_commands.Group):
 
     async def interaction_check(self, interaction):
         """/pod here and /pod post need Manage Server (Discord only lets top-level commands set this itself)."""
-        if interaction.command and interaction.command.name in ("here", "post")                 and not interaction.user.guild_permissions.manage_guild:
+        if (interaction.command and interaction.command.name in ("here", "post")
+                and not interaction.user.guild_permissions.manage_guild):
             await interaction.response.send_message("Only server admins (Manage Server) can do that.", ephemeral=True)
             return False
         return True
@@ -302,6 +349,7 @@ class PodCommands(app_commands.Group):
     @app_commands.command(description="Add an extra pod to today's launcher")
     @app_commands.describe(name="e.g. Bonus Pod", start="start time, e.g. 20:30 (server time zone)",
                            format="the set or cube, e.g. Final Fantasy", emoji="optional emoji for its button")
+    @app_commands.autocomplete(format=format_choices)
     async def add(self, interaction: discord.Interaction, name: str, start: str, format: str, emoji: str = "⭐"):
         bot = self.bot
         ch = bot.channel()
@@ -325,17 +373,55 @@ class PodCommands(app_commands.Group):
         await ch.send(f"⭐ {interaction.user.mention} added **{name}** ({format}) at <t:{int(when.timestamp())}:t>. "
                       f"Sign up on today's launcher.", allowed_mentions=discord.AllowedMentions.none())
 
-    @app_commands.command(description="Cancel a pod on today's launcher (the pod's creator or an admin)")
+    @app_commands.command(description="Change a pod on today's launcher: its time, format or name")
+    @app_commands.describe(name="the pod to change", start="new start time, e.g. 20:30 (server time zone)",
+                           format="new set or cube", new_name="new name")
+    @app_commands.autocomplete(name=open_pod_choices, format=format_choices)
+    async def edit(self, interaction: discord.Interaction, name: str, start: str = None, format: str = None,
+                   new_name: str = None):
+        bot = self.bot
+        p = bot.open_pod(name)
+        if p is None:
+            return await interaction.response.send_message(f"No open pod called {name}.", ephemeral=True)
+        if p["created_by"] != interaction.user.id and not bot.can_organise(interaction.user):
+            return await interaction.response.send_message("Only its creator or an organiser can change it.",
+                                                           ephemeral=True)
+        fields, said = {}, []
+        if start:
+            try:
+                when = next_start(bot.cfg, start, now())
+            except ValueError as e:
+                return await interaction.response.send_message(str(e), ephemeral=True)
+            fields.update(start_ts=int(when.timestamp()), lobby_sent=0)
+            said.append(f"now starts <t:{int(when.timestamp())}:F>")
+        if format:
+            fields["fmt"] = format[:60]
+            said.append(f"is now **{format}**")
+        if new_name:
+            fields["name"] = new_name[:60]
+            said.append(f"is now called **{new_name}**")
+        if not fields:
+            return await interaction.response.send_message("Give a new start, format or name.", ephemeral=True)
+        bot.store.update_pod(p["id"], **fields)
+        await interaction.response.send_message(f"Changed **{p['name']}**.", ephemeral=True)
+        await bot.refresh(p["launcher_id"])
+        players = bot.store.players(p["id"])
+        where = (bot.get_channel(p["thread_id"]) if p["thread_id"] else None) or bot.channel()
+        if where is not None:                         # tell the people signed up
+            await where.send(f"✏️ {interaction.user.mention}: **{p['name']}** " + " and ".join(said) + ". "
+                             + " ".join(f"<@{u}>" for u in players if u != interaction.user.id),
+                             allowed_mentions=discord.AllowedMentions(users=True))
+
+    @app_commands.command(description="Cancel a pod on today's launcher (its creator or an organiser)")
     @app_commands.describe(name="the pod's name")
+    @app_commands.autocomplete(name=open_pod_choices)
     async def cancel(self, interaction: discord.Interaction, name: str):
         bot = self.bot
-        pods = [p for l in bot.store.open_launchers() for p in bot.store.pods(l["id"])
-                if not p["closed"] and p["name"].lower() == name.strip().lower()]
-        if not pods:
+        p = bot.open_pod(name)
+        if p is None:
             return await interaction.response.send_message(f"No open pod called {name}.", ephemeral=True)
-        p = pods[0]
-        if p["created_by"] != interaction.user.id and not interaction.user.guild_permissions.manage_guild:
-            return await interaction.response.send_message("Only its creator or an admin can cancel it.",
+        if p["created_by"] != interaction.user.id and not bot.can_organise(interaction.user):
+            return await interaction.response.send_message("Only its creator or an organiser can cancel it.",
                                                            ephemeral=True)
         players = bot.store.players(p["id"])
         bot.store.delete_pod(p["id"])
@@ -347,11 +433,109 @@ class PodCommands(app_commands.Group):
                 await thread.send("❌ This pod was cancelled. " + " ".join(f"<@{u}>" for u in players),
                                   allowed_mentions=discord.AllowedMentions(users=True))
 
-    @cancel.autocomplete("name")
-    async def _names(self, interaction, current: str):
-        names = {p["name"] for l in self.bot.store.open_launchers() for p in self.bot.store.pods(l["id"])
-                 if not p["closed"]}
-        return [app_commands.Choice(name=n, value=n) for n in sorted(names) if current.lower() in n.lower()][:25]
+
+
+class ScheduleCommands(app_commands.Group):
+    """The pods that go on every launcher. Changes apply from the next launcher; /pod edit changes today's."""
+
+    def __init__(self, bot):
+        super().__init__(name="schedule", description="The pods posted every day")
+        self.bot = bot
+
+    async def interaction_check(self, interaction):
+        if interaction.command and interaction.command.name != "list" and not self.bot.can_organise(interaction.user):
+            await interaction.response.send_message(f"Only members with the **{self.bot.cfg.organiser_role}** role "
+                                                    f"(or server admins) can change the schedule.", ephemeral=True)
+            return False
+        return True
+
+    def line(self, p):
+        nxt = int(next_start(self.bot.cfg, p["time"], now()).timestamp())
+        return (f"{p['emoji'] or '🗓️'} **{p['name']}** · <t:{nxt}:t> ({p['time']} {self.bot.cfg.timezone}) · "
+                f"{p['fmt']} · {p['days']}")
+
+    @app_commands.command(description="Show the pods posted every day")
+    async def list(self, interaction: discord.Interaction):
+        text = "\n".join(self.line(p) for p in self.bot.store.plans()) or "No pods scheduled: add one with /schedule add."
+        await interaction.response.send_message(f"**Daily pods** (the launcher posts at {self.bot.cfg.post_time} "
+                                                f"{self.bot.cfg.timezone})\n{text}", ephemeral=True)
+
+    @app_commands.command(description="Add a pod to every launcher (or some days)")
+    @app_commands.describe(name="e.g. Early Pod", start="start time, e.g. 19:00 (server time zone)",
+                           format="the set or cube, e.g. Reality Fracture",
+                           days="daily, weekdays, weekends, or days like mon,wed,fri", emoji="emoji for its button")
+    @app_commands.autocomplete(format=format_choices)
+    async def add(self, interaction: discord.Interaction, name: str, start: str, format: str, days: str = "daily",
+                  emoji: str = "🗓️"):
+        bot = self.bot
+        try:
+            t, days = parse_hhmm(start), normalise_days(days)
+        except ValueError as e:
+            return await interaction.response.send_message(str(e), ephemeral=True)
+        if bot.store.plan(name):
+            return await interaction.response.send_message(f"There's already a pod called {name}: use /schedule edit.",
+                                                           ephemeral=True)
+        plan = PodPlan(name[:60], f"{t:%H:%M}", format[:60], emoji[:8], "", days)
+        bot.store.add_plan(plan.name, plan.emoji, plan.time, plan.format, "", plan.days)
+        note, cur = "", bot.today_launcher()
+        if cur is not None and not bot.open_pod(name):    # still to come today: put it on today's launcher too
+            day = datetime.strptime(cur["day"], "%Y-%m-%d").date()
+            when = planned_start(bot.cfg, day, plan.time)
+            if plan.runs_on(day) and when > now():
+                bot.store.finish_launcher(cur["id"], done=0)
+                bot.store.add_pod(cur["id"], plan.name, plan.emoji, plan.format, "", when.timestamp(),
+                                  created_by=interaction.user.id, session=session_name(plan.name, when))
+                await bot.refresh(cur["id"])
+                note = " It's on today's launcher too."
+        await interaction.response.send_message(f"Added to the schedule: {self.line(bot.store.plan(plan.name))}.{note}",
+                                                ephemeral=True)
+
+    @app_commands.command(description="Change a scheduled pod (from the next launcher; /pod edit changes today's)")
+    @app_commands.describe(name="the scheduled pod", start="new start time, e.g. 19:30 (server time zone)",
+                           format="new set or cube", days="daily, weekdays, weekends, or days like mon,wed,fri",
+                           emoji="new emoji", new_name="new name")
+    @app_commands.autocomplete(name=plan_choices, format=format_choices)
+    async def edit(self, interaction: discord.Interaction, name: str, start: str = None, format: str = None,
+                   days: str = None, emoji: str = None, new_name: str = None):
+        bot = self.bot
+        p = bot.store.plan(name)
+        if p is None:
+            return await interaction.response.send_message(f"No scheduled pod called {name}.", ephemeral=True)
+        fields = {}
+        try:
+            if start:
+                fields["time"] = f"{parse_hhmm(start):%H:%M}"
+            if days:
+                fields["days"] = normalise_days(days)
+        except ValueError as e:
+            return await interaction.response.send_message(str(e), ephemeral=True)
+        if format:
+            fields["fmt"] = format[:60]
+        if emoji:
+            fields["emoji"] = emoji[:8]
+        if new_name:
+            if bot.store.plan(new_name) and new_name.strip().lower() != p["name"].lower():
+                return await interaction.response.send_message(f"There's already a pod called {new_name}.",
+                                                               ephemeral=True)
+            fields["name"] = new_name[:60]
+        if not fields:
+            return await interaction.response.send_message("Nothing to change: give a new start, format, days, "
+                                                           "emoji or name.", ephemeral=True)
+        bot.store.update_plan(p["id"], **fields)
+        today = " Today's launcher is unchanged: use /pod edit for that." if bot.open_pod(p["name"]) else ""
+        await interaction.response.send_message(f"Updated: {self.line(bot.store.plan(fields.get('name', p['name'])))}. "
+                                                f"This applies from the next launcher.{today}", ephemeral=True)
+
+    @app_commands.command(description="Stop posting a scheduled pod (from the next launcher)")
+    @app_commands.describe(name="the scheduled pod")
+    @app_commands.autocomplete(name=plan_choices)
+    async def remove(self, interaction: discord.Interaction, name: str):
+        p = self.bot.store.plan(name)
+        if p is None:
+            return await interaction.response.send_message(f"No scheduled pod called {name}.", ephemeral=True)
+        self.bot.store.delete_plan(p["id"])
+        today = " It's still on today's launcher: use /pod cancel for that." if self.bot.open_pod(p["name"]) else ""
+        await interaction.response.send_message(f"Removed **{p['name']}** from the schedule.{today}", ephemeral=True)
 
 
 def token():

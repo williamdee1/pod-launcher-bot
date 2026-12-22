@@ -10,6 +10,8 @@ CREATE TABLE IF NOT EXISTS pods (id INTEGER PRIMARY KEY, launcher_id INTEGER, na
                                  role TEXT, start_ts INTEGER, thread_id INTEGER, lobby_sent INTEGER DEFAULT 0,
                                  closed INTEGER DEFAULT 0, created_by INTEGER, session TEXT);
 CREATE TABLE IF NOT EXISTS signups (pod_id INTEGER, user_id INTEGER, joined_ts REAL, PRIMARY KEY (pod_id, user_id));
+CREATE TABLE IF NOT EXISTS plans (id INTEGER PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE, emoji TEXT, time TEXT,
+                                  fmt TEXT, role TEXT, days TEXT);
 """
 
 
@@ -70,6 +72,24 @@ class Store:
     def delete_pod(self, pod_id):
         self._x("DELETE FROM signups WHERE pod_id = ?", pod_id)
         self._x("DELETE FROM pods WHERE id = ?", pod_id)
+
+    # the recurring schedule (seeded once from config.toml, then edited with /schedule)
+    def plans(self):
+        return self._x("SELECT * FROM plans ORDER BY time, name").fetchall()
+
+    def plan(self, name):
+        return self._x("SELECT * FROM plans WHERE name = ?", name.strip()).fetchone()
+
+    def add_plan(self, name, emoji, time_, fmt, role, days):
+        self._x("INSERT INTO plans (name, emoji, time, fmt, role, days) VALUES (?, ?, ?, ?, ?, ?)",
+                name, emoji, time_, fmt, role, days)
+
+    def update_plan(self, plan_id, **fields):
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        self._x(f"UPDATE plans SET {sets} WHERE id = ?", *fields.values(), plan_id)
+
+    def delete_plan(self, plan_id):
+        self._x("DELETE FROM plans WHERE id = ?", plan_id)
 
     # sign-ups
     def players(self, pod_id):

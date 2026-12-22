@@ -8,8 +8,11 @@ max_players = 0          # most players per pod; 0 = no limit (Draftmancer takes
 lobby_minutes = 10       # the Draftmancer link goes in the thread this long before the start
 queue_role = "Pod Draft Queue"   # mentioned by each daily post; the Notifications button gives or removes it
 guide_url = ""           # optional: a page explaining how your pods work (adds a Guide button)
+organiser_role = ""      # who can change the schedule and other people's pods: "" = everyone, or a role name
+                         # like "Pod Organiser" (server admins always can)
 
-# The pods posted every day. Add one [[pod]] block per pod.
+# The starting schedule: used only the first time the bot runs with an empty database. After that, change the
+# schedule in Discord with /schedule add, /schedule edit and /schedule remove (editing these blocks does nothing).
 #   time:   start time. A time earlier than post_time counts as the next day (e.g. "00:30").
 #   days:   "daily", or a list of days like "mon,wed,fri".
 #   role:   optional role to show beside the pod (create it in Discord first).

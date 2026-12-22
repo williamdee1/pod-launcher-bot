@@ -8,7 +8,24 @@ Each day at `post_time` the bot posts a **Daily Pod Launcher** in your coordinat
 - At the start time, the pod closes to sign-ups. A pod that never reached 5 players shows as "Didn't fill".
 - **Notifications** gives or removes the `Pod Draft Queue` role, which each daily post pings.
 - `/pod add name start format`: anyone can add an extra pod to today's launcher, for example `/pod add Bonus Pod 22:00 Final Fantasy`. It signs them up straight away.
-- `/pod cancel name`: the pod's creator or an admin can cancel it.
+- `/pod edit name`: change a pod on today's launcher (its start, format or name). Everyone signed up gets pinged about the change.
+- `/pod cancel name`: cancel a pod on today's launcher.
+- `/pod edit` and `/pod cancel` work for the pod's creator and for organisers.
+
+## Changing the daily pods
+
+The schedule of daily pods lives in the bot's database, so anyone allowed can change it from Discord, with no file edits or redeploys:
+
+- `/schedule list`: everyone can see the daily pods, with times in their own time zone.
+- `/schedule add name start format [days] [emoji]`: for example `/schedule add Late Pod 21:30 Reality Fracture weekdays`. If the pod is still to come today, it goes on today's launcher too.
+- `/schedule edit name ...`: change a pod's start, format, days, emoji or name. Changes apply from the next launcher; use `/pod edit` for today's.
+- `/schedule remove name`: stop posting a pod, also from the next launcher.
+
+Days can be `daily`, `weekdays`, `weekends` or a list like `mon,wed,fri`. Times are in the server's time zone (`timezone` in `config.toml`). Pod names and formats autocomplete as you type, and you can also type a new format.
+
+Who counts as an **organiser** is set by `organiser_role` in `config.toml`. Left empty, the default, that's everyone. Set it to a role name, like `"Pod Organiser"`, to limit organising to members with that role. Server admins can always organise.
+
+The `[[pod]]` blocks in `config.toml` are only the starting schedule, used the first time the bot runs.
 - `/pod here` and `/pod post` are for admins: the first picks the launcher channel, the second posts today's launcher straight away.
 
 Sign-ups are kept in `pods.db`, so a restart loses nothing, and the buttons on old posts keep working.
@@ -25,7 +42,7 @@ Sign-ups are kept in `pods.db`, so a restart loses nothing, and the buttons on o
    2. Open this link with the ID in place of `YOUR_ID`, then pick your server:
       `https://discord.com/oauth2/authorize?client_id=YOUR_ID&scope=bot+applications.commands&permissions=309506296832`
    3. The link grants these permissions: view channels, send messages, embed links, read message history, mention roles, manage roles (for the Notifications role), create public threads and send messages in threads.
-3. **Set your pods.** Edit `config.toml`: the time zone, when the launcher posts, and one `[[pod]]` block per daily pod, with its time, format and days.
+3. **Check the settings.** Edit `config.toml`: the time zone, when the launcher posts, who can organise, and the starting pods. After the first run, change the pods with `/schedule` in Discord instead.
 4. **Start the bot.** Install the libraries once with `pip install discord.py tzdata`, then run `python bot.py` in this folder.
 5. **Pick the channel.** In your coordination channel (e.g. `#pod-draft-coordination`), run `/pod here`, then `/pod post` to put today's launcher up straight away.
 6. **Fix the role order.** In Server Settings > Roles, drag the bot's role **above** `Pod Draft Queue`. The bot creates that role the first time someone clicks Notifications, or you can create it yourself first.
@@ -42,7 +59,7 @@ For a group that drafts every day, run it on a machine that's always on. This fo
 4. Right-click the service, choose **Attach Volume**, and set its mount path to `/data`. Without a volume, sign-ups and the launcher channel are lost every time Railway redeploys.
 5. Once it's running, run `/pod here` in your channel again: the Railway copy starts with an empty database.
 
-Stop the copy on your PC once Railway is running, or every button will be handled twice. To change pods, edit `config.toml` and push. Railway redeploys by itself.
+Stop the copy on your PC once Railway is running, or every button will be handled twice. To change settings in `config.toml`, edit it and push: Railway redeploys by itself. Pods are changed in Discord with `/schedule`.
 
 Netlify won't work: it only runs short functions on demand, and the bot needs a program that stays connected to Discord all the time.
 

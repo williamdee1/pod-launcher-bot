@@ -30,6 +30,7 @@ class Config:
     max_players: int = 0
     lobby_minutes: int = 10
     queue_role: str = "Pod Draft Queue"
+    organiser_role: str = ""
     guide_url: str = ""
     pods: list = field(default_factory=list)
 
@@ -46,6 +47,25 @@ def load_config(path):
     for t in [cfg.post_time] + [p.time for p in pods]:
         parse_hhmm(t)
     return cfg
+
+
+def normalise_days(s):
+    """'daily', 'weekdays', 'weekends' or days like 'mon, wed fri' -> 'daily' or 'mon,wed,fri'."""
+    s = (s or "daily").strip().lower()
+    if s in ("daily", "every day", "all"):
+        return "daily"
+    groups = {"weekdays": DAYS[:5], "weekends": DAYS[5:]}
+    got = set()
+    for w in re.split(r"[,\s]+", s):
+        if w in groups:
+            got.update(groups[w])
+        elif w[:3] in DAYS:
+            got.add(w[:3])
+        elif w:
+            raise ValueError(f"'{w}' isn't a day: use daily, weekdays, weekends or days like mon,wed,fri")
+    if not got:
+        raise ValueError("no days given")
+    return "daily" if len(got) == 7 else ",".join(d for d in DAYS if d in got)
 
 
 def parse_hhmm(s):

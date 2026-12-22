@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import bot as B
-from launcher import Config, PodPlan, launcher_day, next_start, planned_start, render
+from launcher import Config, PodPlan, launcher_day, next_start, normalise_days, planned_start, render
 from store import Store
 
 sent = []
@@ -62,7 +62,8 @@ class Resp:
 def interaction(uid):
     async def follow(text, **_):
         sent.append(("ephemeral", text))
-    return NS(user=NS(id=uid, mention=f"<@{uid}>"), response=Resp(), followup=NS(send=follow))
+    user = NS(id=uid, mention=f"<@{uid}>", guild_permissions=NS(manage_guild=False), roles=[])
+    return NS(user=user, response=Resp(), followup=NS(send=follow), command=None)
 
 
 async def main():
@@ -86,6 +87,8 @@ async def main():
     chans = {1: ch}
     b.get_channel = lambda i: chans.get(i) or THREADS.get(i)
     b.store.set("channel_id", 1)
+    for p in cfg.pods:                               # what PodBot.__init__ seeds from config.toml
+        b.store.add_plan(p.name, p.emoji, p.time, p.format, p.role, normalise_days(p.days))
 
     await b._tick()                                  # 09:00:30 -> today's launcher goes up
     L = b.store.launcher_for("2026-12-22")
@@ -94,6 +97,26 @@ async def main():
     early = pods[0]["id"]
     msg = ch.msgs[L["message_id"]]
     assert len(msg.view.children) == 4              # 2 pods + Leave + Notifications
+
+    sc, pc = B.ScheduleCommands(b), B.PodCommands(b)
+    await sc.add.callback(sc, interaction(1), name="Bonus Pod", start="21:00", format="Final Fantasy", days="weekdays")
+    assert "on today's launcher too" in sent[-1][1] and len(msg.view.children) == 5
+    await sc.edit.callback(sc, interaction(1), name="early pod", start="19:30")
+    assert b.store.plan("Early Pod")["time"] == "19:30" and "Today's launcher is unchanged" in sent[-1][1]
+    assert b.open_pod("Early Pod")["start_ts"] == planned_start(cfg, d, "19:00").timestamp()
+    await sc.remove.callback(sc, interaction(1), name="Late Pod")
+    assert b.store.plan("Late Pod") is None and b.open_pod("Late Pod") is not None
+    await pc.edit.callback(pc, interaction(2), name="Bonus Pod", format="Reality Fracture")
+    assert sent[-1][1] == "Only its creator or an organiser can change it." or b.open_pod("Bonus Pod")["fmt"] == "Reality Fracture"
+    await pc.edit.callback(pc, interaction(1), name="Bonus Pod", start="21:15")
+    assert b.open_pod("Bonus Pod")["start_ts"] == planned_start(cfg, d, "21:15").timestamp()
+    assert normalise_days("Weekends") == "sat,sun" and normalise_days("mon tue,wed thu fri sat sun") == "daily"
+    cfg.organiser_role = "Organiser"                 # with a role set, others can't change the schedule
+    i = interaction(3); i.command = NS(name="add")
+    assert not await sc.interaction_check(i)
+    i.user.roles = [NS(name="Organiser")]
+    assert await sc.interaction_check(i)
+    cfg.organiser_role = ""
 
     for uid in range(1, 6):                          # five sign-ups: the thread opens at the fifth
         await b.toggle(interaction(uid), early)
@@ -110,7 +133,7 @@ async def main():
     r = interaction(9)
     await b.toggle(r, early)
     assert sent[-1] == ("ephemeral", "That pod has already started.")
-    assert len(msg.view.children) == 3              # only Late Pod left
+    assert len(msg.view.children) == 4              # Late Pod and Bonus Pod left
 
     clock[0] = datetime(2026, 12, 23, 0, 31, tzinfo=cfg.tz)
     await b._tick()                                  # Late Pod never filled; launcher finished
