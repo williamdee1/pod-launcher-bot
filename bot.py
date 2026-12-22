@@ -11,10 +11,12 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import aiohttp
 import discord
 from discord import app_commands
 from discord.ext import tasks
 
+import icons
 from launcher import (PodPlan, draftmancer_link, launcher_day, load_config, next_start, normalise_days, parse_hhmm,
                       planned_start, render, session_name)
 from store import Store
@@ -39,6 +41,32 @@ class PodBot(discord.Client):
         self.tree = app_commands.CommandTree(self)
         self.tree.add_command(PodCommands(self))
         self.tree.add_command(ScheduleCommands(self))
+        self.icons = {}            # format (lower case) -> set icon emoji, "" when the format has none
+
+    async def ensure_icons(self, formats):
+        """Give each format its set's symbol as an application emoji (made once, reused after restarts)."""
+        todo = {f.strip().lower() for f in formats} - set(self.icons)
+        if not todo:
+            return
+        try:
+            mine = {e.name: e for e in await self.fetch_application_emojis()}
+            async with aiohttp.ClientSession() as session:
+                for f in todo:
+                    got = await icons.set_icon(session, f)
+                    if got is None:
+                        self.icons[f] = ""
+                        continue
+                    code, png = got
+                    name = f"set_{code}"
+                    if name not in mine:
+                        mine[name] = await self.create_application_emoji(name=name, image=png)
+                    self.icons[f] = str(mine[name])
+        except Exception:                          # Scryfall or Discord down: try again next time
+            log.exception("set icons failed for %s", todo)
+
+    def icon(self, fmt):
+        got = self.icons.get(fmt.strip().lower())
+        return got or ("🧊" if "cube" in fmt.lower() else None)
 
     async def setup_hook(self):
         self.add_dynamic_items(PodButton, LeaveButton, NotifyButton)
@@ -49,6 +77,11 @@ class PodBot(discord.Client):
             self.tree.copy_global_to(guild=g)
             await self.tree.sync(guild=g)
         log.info("logged in as %s in %s", self.user, [g.name for g in self.guilds])
+        for launcher in self.store.open_launchers():   # picks up icons (and any other look changes) after a deploy
+            try:
+                await self.refresh(launcher["id"])
+            except discord.HTTPException:
+                log.exception("refresh failed")
 
     def plans(self):
         return [PodPlan(p["name"], p["time"], p["fmt"], p["emoji"] or "", p["role"] or "", p["days"])
@@ -83,7 +116,7 @@ class PodBot(discord.Client):
         pods = self.store.pods(launcher["id"])
         players = {p["id"]: self.store.players(p["id"]) for p in pods}
         day = datetime.strptime(launcher["day"], "%Y-%m-%d").date()
-        r = render(self.cfg, day, pods, players, time.time(), self.roles(guild))
+        r = render(self.cfg, day, pods, players, time.time(), self.roles(guild), self.icon)
         e = discord.Embed(title=r["title"], description=r["description"], colour=discord.Colour.green())
         for name, value, inline in r["fields"]:
             e.add_field(name=name, value=value, inline=inline)
@@ -93,7 +126,7 @@ class PodBot(discord.Client):
         v = discord.ui.View(timeout=None)
         open_pods = [p for p in self.store.pods(launcher["id"]) if not p["closed"]]
         for p in open_pods[:20]:
-            v.add_item(PodButton(p["id"], p["name"], p["emoji"] or None))
+            v.add_item(PodButton(p["id"], p["name"], self.icon(p["fmt"]) or p["emoji"] or None))
         if not open_pods:
             return None
         v.add_item(LeaveButton())
@@ -107,6 +140,8 @@ class PodBot(discord.Client):
         ch = self.get_channel(launcher["channel_id"])
         if ch is None or not launcher["message_id"]:
             return
+        if interaction is None:                    # a button press must be answered within 3 s: no icon lookups
+            await self.ensure_icons(p["fmt"] for p in self.store.pods(launcher_id))
         kw = {"embed": self.embed(launcher, ch.guild), "view": self.view(launcher)}
         if interaction is not None and not interaction.response.is_done():
             await interaction.response.edit_message(**kw)
@@ -126,6 +161,7 @@ class PodBot(discord.Client):
             self.store.add_pod(lid, p.name, p.emoji, p.format, p.role, start.timestamp(),
                                session=session_name(p.name, start))
         launcher = self.store.launcher(lid)
+        await self.ensure_icons(p["fmt"] for p in self.store.pods(lid))
         role = discord.utils.get(channel.guild.roles, name=self.cfg.queue_role)
         msg = await channel.send(content=role.mention if role else None, embed=self.embed(launcher, channel.guild),
                                  view=self.view(launcher), allowed_mentions=discord.AllowedMentions(roles=True))
@@ -451,14 +487,17 @@ class ScheduleCommands(app_commands.Group):
 
     def line(self, p):
         nxt = int(next_start(self.bot.cfg, p["time"], now()).timestamp())
+        icon = self.bot.icon(p["fmt"])
         return (f"{p['emoji'] or '🗓️'} **{p['name']}** · <t:{nxt}:t> ({p['time']} {self.bot.cfg.timezone}) · "
-                f"{p['fmt']} · {p['days']}")
+                f"{icon + ' ' if icon else ''}{p['fmt']} · {p['days']}")
 
     @app_commands.command(description="Show the pods posted every day")
     async def list(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        await self.bot.ensure_icons(p["fmt"] for p in self.bot.store.plans())
         text = "\n".join(self.line(p) for p in self.bot.store.plans()) or "No pods scheduled: add one with /schedule add."
-        await interaction.response.send_message(f"**Daily pods** (the launcher posts at {self.bot.cfg.post_time} "
-                                                f"{self.bot.cfg.timezone})\n{text}", ephemeral=True)
+        await interaction.followup.send(f"**Daily pods** (the launcher posts at {self.bot.cfg.post_time} "
+                                        f"{self.bot.cfg.timezone})\n{text}", ephemeral=True)
 
     @app_commands.command(description="Add a pod to every launcher (or some days)")
     @app_commands.describe(name="e.g. Early Pod", start="start time, e.g. 19:00 (server time zone)",

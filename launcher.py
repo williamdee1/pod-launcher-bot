@@ -112,22 +112,24 @@ def status(cfg, pod, n, now_ts):
     return "open"
 
 
-def render(cfg, day, pods, players, now_ts, role_ids=None):
+def render(cfg, day, pods, players, now_ts, role_ids=None, icon=lambda fmt: None):
     """The launcher embed as plain data: {title, description, fields: [(name, value, inline)]}.
-    `players` maps pod id -> user ids in sign-up order; `role_ids` maps role name -> id, for mentions."""
+    `players` maps pod id -> user ids in sign-up order; `role_ids` maps role name -> id, for mentions;
+    `icon(format)` is the format's set icon (an emoji) or None."""
     role_ids = role_ids or {}
     fmts = list(dict.fromkeys(p["fmt"] for p in pods))
     desc = "**Choose a time and format to draft**"
     if fmts:
-        desc += "\n" + "\n".join(f"🃏 **{f}**" for f in fmts)
+        desc += "\n" + "\n".join(f"{icon(f) or '🃏'} **{f}**" for f in fmts)
     fields = []
     for p in pods:
         ids, ts = players.get(p["id"], []), p["start_ts"]
         st = status(cfg, p, len(ids), now_ts)
         role = f"<@&{role_ids[p['role']]}> " if p["role"] in role_ids else ""
         cap = f"/{cfg.max_players}" if cfg.max_players else ""
+        sym = icon(p["fmt"])
         lines = [f"<t:{ts}:F>" + (f" · <t:{ts}:R>" if st == "open" else ""),
-                 f"{role}**{p['fmt']}** ({len(ids)}{cap})"]
+                 f"{role}{sym + ' ' if sym else ''}**{p['fmt']}** ({len(ids)}{cap})"]
         if st == "lobby":
             lines.append(f"🟢 Lobby open in <#{p['thread_id']}>")
         elif st == "started":

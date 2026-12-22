@@ -87,6 +87,10 @@ async def main():
     chans = {1: ch}
     b.get_channel = lambda i: chans.get(i) or THREADS.get(i)
     b.store.set("channel_id", 1)
+    b.icons = {"reality fracture": "<:set_fra:111>", "star trek": "<:set_trk:222>"}   # as if made already
+    async def no_lookup(formats):
+        b.icons.update({f.lower(): "" for f in formats if f.lower() not in b.icons})
+    b.ensure_icons = no_lookup
     for p in cfg.pods:                               # what PodBot.__init__ seeds from config.toml
         b.store.add_plan(p.name, p.emoji, p.time, p.format, p.role, normalise_days(p.days))
 
@@ -97,6 +101,7 @@ async def main():
     early = pods[0]["id"]
     msg = ch.msgs[L["message_id"]]
     assert len(msg.view.children) == 4              # 2 pods + Leave + Notifications
+    assert str(msg.view.children[0].item.emoji) == "<:set_fra:111>" and "<:set_trk:222> **Star Trek**" in msg.embed.description
 
     sc, pc = B.ScheduleCommands(b), B.PodCommands(b)
     await sc.add.callback(sc, interaction(1), name="Bonus Pod", start="21:00", format="Final Fantasy", days="weekdays")
