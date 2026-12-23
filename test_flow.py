@@ -30,6 +30,9 @@ class Msg:
     async def edit(self, embed=None, view=None, **_):
         self.embed, self.view = embed, view
 
+    async def delete(self):
+        self.ch.msgs.pop(self.id)
+
 
 class Chan:
     def __init__(self, cid, name):
@@ -191,6 +194,29 @@ async def main():
     clock[0] = datetime(2026, 12, 23, 0, 31, tzinfo=cfg.tz)
     await b._tick()                                  # Late Pod never filled; launcher finished
     assert b.store.launcher(L["id"])["done"] == 1 and msg.view is None
+
+    # a day with nothing scheduled: no launcher at all, until someone adds a pod
+    for p in b.store.plans():
+        b.store.delete_plan(p["id"])
+    clock[0] = datetime(2026, 12, 24, 9, 0, 30, tzinfo=cfg.tz)
+    n_msgs = len(ch.msgs)
+    await b._tick()
+    assert b.store.launcher_for("2026-12-24") is None and len(ch.msgs) == n_msgs
+    await pc.post.callback(pc, interaction(1))
+    assert "nothing to post" in sent[-1][1] and b.store.launcher_for("2026-12-24") is None
+    await pc.add.callback(pc, interaction(1), name="Pickup", start="20:00", format="Final Fantasy")
+    L2 = b.store.launcher_for("2026-12-24")
+    assert L2["message_id"] in ch.msgs and [p["name"] for p in b.store.pods(L2["id"])] == ["Pickup"]
+    await pc.cancel.callback(pc, interaction(1), name="Pickup")      # the last pod goes: so does the launcher
+    assert L2["message_id"] not in ch.msgs and not b.store.launcher(L2["id"])["message_id"]
+    await sc.add.callback(sc, interaction(1), name="Thursday Pod", start="20:00", format="Star Trek", days="thu")
+    assert "on today's launcher too" in sent[-1][1]                   # it posts again with the new pod
+    mid = b.store.launcher(L2["id"])["message_id"]
+    assert mid in ch.msgs and len(ch.msgs[mid].view.children) == 4   # 1 pod + Leave + Link + Notifications
+    clock[0] = datetime(2026, 12, 25, 9, 0, 30, tzinfo=cfg.tz)       # Friday: Thursday Pod doesn't run
+    await b._tick()
+    assert b.store.launcher_for("2026-12-25") is None
+
     text = render(cfg, d, b.store.pods(L["id"]), {p["id"]: b.store.players(p["id"]) for p in b.store.pods(L["id"])},
                   0)
     print(text["title"])

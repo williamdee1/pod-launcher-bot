@@ -246,7 +246,11 @@ class PodBot(discord.Client):
     async def refresh(self, launcher_id, interaction=None):
         launcher = self.store.launcher(launcher_id)
         ch = self.get_channel(launcher["channel_id"])
-        if ch is None or not launcher["message_id"]:
+        if ch is None:
+            return
+        if not launcher["message_id"]:             # not posted yet (or taken down when it emptied): post it once
+            if self.store.pods(launcher_id):       # there's a pod on it again
+                await self.send_launcher(launcher_id, ch)
             return
         if interaction is None:                    # a button press must be answered within 3 s: no icon lookups
             await self.ensure_icons(p["fmt"] for p in self.store.pods(launcher_id))
@@ -256,25 +260,32 @@ class PodBot(discord.Client):
         else:
             await ch.get_partial_message(launcher["message_id"]).edit(**kw)
 
-    async def post_launcher(self, day, channel):
-        """Post the launcher for `day` with its planned pods that haven't started yet (or return the existing one)."""
+    async def post_launcher(self, day, channel, empty=False):
+        """Post the launcher for `day` with its planned pods that haven't started yet (or return the existing one).
+        With no pods due it posts nothing and returns None; `empty` makes the launcher anyway, unposted, for a pod
+        about to be added (refresh posts it then)."""
         old = self.store.launcher_for(day.isoformat())
         if old:
             return old
+        due = [(p, planned_start(self.cfg, day, p.time)) for p in self.plans() if p.runs_on(day)]
+        due = [(p, start) for p, start in due if start > now()]
+        if not due and not empty:
+            return None
         lid = self.store.add_launcher(day.isoformat(), channel.id)
-        for p in self.plans():
-            start = planned_start(self.cfg, day, p.time)
-            if not p.runs_on(day) or start <= now():
-                continue
+        for p, start in due:
             self.store.add_pod(lid, p.name, p.emoji, p.format, p.role, start.timestamp(),
                                session=session_name(p.name, start))
-        launcher = self.store.launcher(lid)
-        await self.ensure_icons(p["fmt"] for p in self.store.pods(lid))
+        if due:
+            await self.send_launcher(lid, channel)
+        return self.store.launcher(lid)
+
+    async def send_launcher(self, launcher_id, channel):
+        await self.ensure_icons(p["fmt"] for p in self.store.pods(launcher_id))
+        launcher = self.store.launcher(launcher_id)
         role = discord.utils.get(channel.guild.roles, name=self.cfg.queue_role)
         msg = await channel.send(content=role.mention if role else None, embed=self.embed(launcher, channel.guild),
                                  view=self.view(launcher), allowed_mentions=discord.AllowedMentions(roles=True))
-        self.store.set_message(lid, msg.id)
-        return self.store.launcher(lid)
+        self.store.set_message(launcher_id, msg.id)
 
     # ---- sign-ups and threads ----------------------------------------------------------------------------------
     async def changed(self, pod, user, joined):
@@ -1098,9 +1109,11 @@ class PodCommands(app_commands.Group):
         day = now().astimezone(self.bot.cfg.tz).date()
         existed = self.bot.store.launcher_for(day.isoformat())
         await interaction.response.defer(ephemeral=True)
-        await self.bot.post_launcher(day, ch)
-        await interaction.followup.send("Today's launcher is already up." if existed else f"Posted in {ch.mention}.",
-                                        ephemeral=True)
+        posted = await self.bot.post_launcher(day, ch)
+        await interaction.followup.send("Today's launcher is already up." if existed
+                                        else f"Posted in {ch.mention}." if posted
+                                        else "No pods are scheduled for the rest of today, so there's nothing to post. "
+                                             "Add one with /pod add (today only) or /schedule add.", ephemeral=True)
 
     @app_commands.command(description="Add an extra pod to today's launcher")
     @app_commands.describe(name="e.g. Bonus Pod", start="start time, e.g. 20:30 (server time zone)",
@@ -1118,7 +1131,7 @@ class PodCommands(app_commands.Group):
         await interaction.response.defer(ephemeral=True)
         current = bot.store.launcher_for(launcher_day(bot.cfg, now()).isoformat())
         launcher = (current if current and not current["done"]
-                    else await bot.post_launcher(now().astimezone(bot.cfg.tz).date(), ch))
+                    else await bot.post_launcher(now().astimezone(bot.cfg.tz).date(), ch, empty=True))
         bot.store.finish_launcher(launcher["id"], done=0)      # a finished launcher of today's opens up again
         pid = bot.store.add_pod(launcher["id"], name[:60], emoji[:8], format[:60], "", when.timestamp(),
                                 created_by=interaction.user.id, session=session_name(name, when))
@@ -1165,7 +1178,16 @@ class PodCommands(app_commands.Group):
         players = bot.store.players(p["id"])
         bot.store.delete_pod(p["id"])
         await interaction.response.send_message(f"Cancelled **{p['name']}**.", ephemeral=True)
-        await bot.refresh(p["launcher_id"])
+        launcher = bot.store.launcher(p["launcher_id"])
+        ch = bot.get_channel(launcher["channel_id"])
+        if not bot.store.pods(launcher["id"]) and launcher["message_id"] and ch:   # nothing left: take it down
+            try:
+                await ch.get_partial_message(launcher["message_id"]).delete()
+            except discord.HTTPException:
+                pass
+            bot.store.set_message(launcher["id"], None)
+        else:
+            await bot.refresh(launcher["id"])
         if p["thread_id"]:
             thread = bot.get_channel(p["thread_id"])
             if thread:
@@ -1329,6 +1351,11 @@ class ScheduleCommands(app_commands.Group):
                                   created_by=interaction.user.id, session=session_name(plan.name, when))
                 await bot.refresh(cur["id"])
                 note = " It's on today's launcher too."
+        elif cur is None and bot.channel() is not None:      # no launcher today (nothing was on): the clock posts one
+            day = now().astimezone(bot.cfg.tz).date()
+            if (now().astimezone(bot.cfg.tz).time() >= parse_hhmm(bot.cfg.post_time) and plan.runs_on(day)
+                    and planned_start(bot.cfg, day, plan.time) > now()):
+                note = " Today's launcher wasn't up (nothing was on), so it posts within a minute with this pod."
         await interaction.response.send_message(f"Added to the schedule: {self.line(bot.store.plan(plan.name))}.{note}",
                                                 ephemeral=True)
 

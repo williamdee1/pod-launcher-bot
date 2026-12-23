@@ -1,6 +1,6 @@
 # Pod Launcher (Discord bot)
 
-Each day at `post_time` the bot posts a **Daily Pod Launcher** in your coordination channel: one green button per pod, with the start time (Discord shows it in each person's own time zone), the format, and who has signed up.
+Each day at `post_time` the bot posts a **Daily Pod Launcher** in your coordination channel: one green button per pod, with the start time (Discord shows it in each person's own time zone), the format, and who has signed up. On a day with no pods scheduled it posts nothing. If someone adds one later (`/pod add`, or a `/schedule add` that runs today), the launcher goes up then. Cancelling a day's last pod takes the launcher down.
 
 - **Click a pod** to sign up. Click it again to leave. **Leave** takes you out of every pod you're in.
 - At **5 players** (`thread_at`), the bot opens a thread for that pod and pings everyone in it. After that, joins and leaves are posted in the thread.
